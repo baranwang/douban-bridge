@@ -22,13 +22,28 @@ class TestAPI extends BaseAPI {
     });
   }
 
-  get(url = "https://example.com") {
-    return this.request<{ ok: boolean }>({ url });
+  get(url = "https://example.com", validateStatus?: (status: number) => boolean) {
+    return this.request<{ ok: boolean }>({ url, ...(validateStatus ? { validateStatus } : {}) });
   }
 }
 
 test("fetch adapter uses a Workers-compatible cache mode", async () => {
   assert.deepEqual(await new TestAPI().get(), { ok: true });
+});
+
+test("successful requests do not emit console info/log noise", async () => {
+  const calls: unknown[][] = [];
+  try {
+    mock.method(console, "log", (...args) => calls.push(args));
+    mock.method(console, "info", (...args) => calls.push(args));
+    mock.method(console, "warn", (...args) => calls.push(args));
+    mock.method(console, "error", (...args) => calls.push(args));
+
+    assert.deepEqual(await new TestAPI().get(), { ok: true });
+    assert.deepEqual(calls, []);
+  } finally {
+    mock.restoreAll();
+  }
 });
 
 test("HTTP failures are warnings and logs redact API keys", async () => {
@@ -54,6 +69,27 @@ test("HTTP failures are warnings and logs redact API keys", async () => {
     assert.doesNotMatch(output, /secret-one|secret-two/);
     assert.match(output, /REDACTED/);
     assert.match(output, /safe=value/);
+  } finally {
+    mock.restoreAll();
+  }
+});
+
+test("non-throwing >=400 responses redact URL and truncate large bodies", async () => {
+  const warnings: unknown[][] = [];
+  try {
+    mock.method(console, "warn", (...args) => warnings.push(args));
+
+    const largeBody = "x".repeat(500);
+    const api = new TestAPI(async () => new Response(largeBody, { status: 502 }));
+    await api.get("https://example.com/fail?api_key=top-secret", () => true);
+
+    assert.equal(warnings.length, 1);
+    const [, status, uri, summary] = warnings[0];
+    assert.equal(status, 502);
+    assert.equal(uri, "https://example.com/fail?api_key=[REDACTED]");
+    assert.equal(typeof summary, "string");
+    assert.ok((summary as string).length <= 201);
+    assert.ok((summary as string).endsWith("…"));
   } finally {
     mock.restoreAll();
   }

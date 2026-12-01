@@ -70,13 +70,11 @@ export class DoubanAPI extends BaseAPI {
 
   async getSubjectCollectionCategory(collectionId: string) {
     const getCacheKey = (collectionId: string) => `subject_collection_category:${collectionId}`;
-    const cacheKey = getCacheKey(collectionId);
 
     const cached = await this.getCache<DoubanSubjectCollectionCategory>(getCacheKey(collectionId), {
       type: CacheType.LOCAL,
     });
     if (cached) {
-      console.info("⚡️ Cache Hit", cacheKey);
       return doubanSubjectCollectionCategorySchema.parse(cached);
     }
 

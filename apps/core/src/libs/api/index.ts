@@ -48,8 +48,10 @@ class API extends BaseAPI {
 
     const [remote, rows] = await Promise.all([
       lookupDoubanIds(doubanIds).catch((error) => {
-        if (env.MEDIAREF_API_KEY) console.warn("⚠️ MediaRef lookup failed", error);
-        stats.mediarefError = 1;
+        if (env.MEDIAREF_API_KEY) {
+          console.warn("⚠️ MediaRef lookup failed", error);
+          stats.mediarefError = 1;
+        }
         return new Map<number, MediaRefMapping>();
       }),
       this.db
@@ -131,7 +133,9 @@ class API extends BaseAPI {
       }),
     );
 
-    console.info("📊 id mapping sources", JSON.stringify(stats));
+    if (stats.mediarefError > 0 || stats.conflict > 0) {
+      console.warn({ event: "id_mapping_anomaly", ...stats });
+    }
     return result;
   }
 
