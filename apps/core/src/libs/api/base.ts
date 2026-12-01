@@ -4,6 +4,23 @@ import { getContext } from "../middleware";
 
 const redactUrl = (url: string) => url.replace(/([?&]api_?key=)[^&]*/gi, "$1[REDACTED]");
 
+const MAX_ERROR_BODY_LENGTH = 200;
+
+const summarizeResponseData = (data: unknown) => {
+  if (data == null) return "";
+  let text: string;
+  if (typeof data === "string") {
+    text = data;
+  } else {
+    try {
+      text = JSON.stringify(data);
+    } catch {
+      return "[unserializable]";
+    }
+  }
+  return text.length > MAX_ERROR_BODY_LENGTH ? `${text.slice(0, MAX_ERROR_BODY_LENGTH)}…` : text;
+};
+
 export enum CacheType {
   LOCAL = 1,
   KV = 2,
@@ -27,16 +44,15 @@ export class BaseAPI {
       fetchOptions: { cache: "no-store" },
     });
 
-    this.axios.interceptors.request.use((config) => {
-      const finalUri = redactUrl(axios.getUri(config));
-      console.info("⬆️", config.method?.toUpperCase(), finalUri);
-      return config;
-    });
     this.axios.interceptors.response.use(
       (response) => {
-        console.info("⬇️", response.status, redactUrl(axios.getUri(response.config)));
         if (response.status >= 400) {
-          console.warn("❌", response.status, response.data);
+          console.warn(
+            "❌",
+            response.status,
+            redactUrl(axios.getUri(response.config)),
+            summarizeResponseData(response.data),
+          );
         }
         return response;
       },
@@ -59,15 +75,12 @@ export class BaseAPI {
     if (cacheConfig && requestKey) {
       const cachedRes = await this.getCache<T>(requestKey, { type: cacheConfig.type });
       if (cachedRes) {
-        console.info("⚡️ Cache Hit", requestKey);
         return cachedRes;
       }
-      console.info("🐢 Cache Miss", requestKey);
     }
 
     // 2. 检查进行中的请求（请求去重）
     if (requestKey && this.requestMap.has(requestKey)) {
-      console.info("🔄 Dedup Hit", requestKey);
       return this.requestMap.get(requestKey) as Promise<T>;
     }
 

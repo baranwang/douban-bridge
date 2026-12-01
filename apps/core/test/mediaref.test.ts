@@ -349,6 +349,40 @@ describe("MediaRef id mapping", { concurrency: false }, () => {
       assert.equal(calls.length, 0);
     });
   });
+
+  test("logs id mapping stats only when MediaRef errors or conflicts occur", async () => {
+    await withMediaRef(async () => {
+      const infos: unknown[][] = [];
+      const warns: unknown[][] = [];
+      mock.method(console, "info", (...args) => infos.push(args));
+      mock.method(console, "warn", (...args) => warns.push(args));
+      mockMediaRef({ batch: batchResponse({ 1: [mediaItem(1, "movie:278")] }) });
+      trackFindExternalId();
+
+      await api.fetchIdMapping([{ doubanId: 1, type: "movie" }]);
+      assert.deepEqual(infos, []);
+      assert.deepEqual(warns, []);
+
+      await api.db.insert(doubanMapping).values({ doubanId: 1, tmdbId: 999, calibrated: true });
+      await api.fetchIdMapping([{ doubanId: 1, type: "movie" }]);
+      assert.deepEqual(infos, []);
+      assert.equal(warns.length, 1);
+      assert.deepEqual(warns[0], [
+        {
+          event: "id_mapping_anomaly",
+          total: 1,
+          mediarefConfirmed: 1,
+          mediarefUnconfirmed: 0,
+          local: 0,
+          lead: 0,
+          found: 0,
+          miss: 0,
+          conflict: 1,
+          mediarefError: 0,
+        },
+      ]);
+    });
+  });
 });
 
 test("feedback redirects to MediaRef", async () => {
