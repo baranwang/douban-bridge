@@ -1,0 +1,13 @@
+{
+  "extraKnownMarketplaces": {
+    "rexnow-community": {
+      "source": {
+        "source": "github",
+        "repo": "rexnow-community/skills"
+      }
+    }
+  },
+  "enabledPlugins": {
+    "rexnow@rexnow-community": true
+  }
+}
