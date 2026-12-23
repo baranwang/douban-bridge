@@ -1,6 +1,5 @@
-import { and, inArray, isNull } from "drizzle-orm";
-import { type DoubanIdMapping, doubanMapping } from "@/db";
-import { BaseAPI } from "./base";
+import type { DoubanIdMapping } from "@/db";
+import { BaseAPI, CacheType } from "./base";
 import { DoubanAPI } from "./douban";
 import { lookupDoubanIds, type MediaRefMapping, submitDoubanLead } from "./mediaref";
 import { TraktAPI } from "./trakt";
@@ -13,9 +12,11 @@ interface FindIdParams {
 
 export type IdMapping = Pick<DoubanIdMapping, "tmdbId" | "imdbId" | "traktId">;
 
+const MEDIAREF_HIT_TTL_SECONDS = 15 * 60;
 const LEAD_TTL_SECONDS = 7 * 24 * 3600;
 const MISS_TTL_SECONDS = 24 * 3600;
 const MAX_LEADS_PER_REQUEST = 5;
+const hitCacheKey = (doubanId: number) => `mediaref:hit:${doubanId}`;
 const leadCacheKey = (doubanId: number) => `mediaref:lead:${doubanId}`;
 
 export * from "./douban/schema";
@@ -27,53 +28,60 @@ class API extends BaseAPI {
   traktAPI = new TraktAPI();
 
   /**
-   * 豆瓣编号 → 外部编号。来源优先级：MediaRef 已确认 > MediaRef 未确认 > 本地 douban_mapping（只读备用）
-   * > KV 线索缓存 > findExternalId 现查。现查到的电影作为线索提交给 MediaRef。
+   * 豆瓣编号 → 外部编号。来源优先级：MediaRef 已确认 > MediaRef 未确认 > KV 线索缓存
+   * > findExternalId 现查。现查到的电影作为线索提交给 MediaRef。
    * `discover: false` 跳过现查（Stremio 元数据路径不打上游）。
    */
   async fetchIdMapping(items: FindIdParams[], { discover = true } = {}): Promise<Map<number, IdMapping>> {
     const { env, ctx } = this.context;
-    const doubanIds = items.map((item) => item.doubanId);
+    const doubanIds = [...new Set(items.map((item) => item.doubanId))];
     const stats = {
       total: items.length,
       mediarefConfirmed: 0,
       mediarefUnconfirmed: 0,
-      local: 0,
       lead: 0,
       found: 0,
       miss: 0,
-      conflict: 0,
       mediarefError: 0,
     };
 
-    const [remote, rows] = await Promise.all([
-      lookupDoubanIds(doubanIds).catch((error) => {
+    const cachedHits = await Promise.all(
+      doubanIds.map((doubanId) =>
+        this.getCache<MediaRefMapping>(hitCacheKey(doubanId), { type: CacheType.LOCAL }).catch(() => null),
+      ),
+    );
+    const remote = new Map<number, MediaRefMapping>();
+    const uncachedIds: number[] = [];
+    for (let i = 0; i < doubanIds.length; i += 1) {
+      const cachedHit = cachedHits[i];
+      if (cachedHit) {
+        remote.set(doubanIds[i], cachedHit);
+      } else {
+        uncachedIds.push(doubanIds[i]);
+      }
+    }
+
+    if (uncachedIds.length > 0) {
+      const fetched = await lookupDoubanIds(uncachedIds).catch((error) => {
         if (env.MEDIAREF_API_KEY) {
           console.warn("⚠️ MediaRef lookup failed", error);
           stats.mediarefError = 1;
         }
         return new Map<number, MediaRefMapping>();
-      }),
-      this.db
-        .select()
-        .from(doubanMapping)
-        .where(and(inArray(doubanMapping.doubanId, doubanIds), isNull(doubanMapping.deletedAt))),
-    ]);
-    const local = new Map(rows.map((row) => [row.doubanId, row]));
+      });
+      for (const [doubanId, hit] of fetched) {
+        remote.set(doubanId, hit);
+        this.setCache(hitCacheKey(doubanId), hit, { type: CacheType.LOCAL, ttl: MEDIAREF_HIT_TTL_SECONDS });
+      }
+    }
 
     const result = new Map<number, IdMapping>();
     const pending: FindIdParams[] = [];
     for (const item of items) {
       const hit = remote.get(item.doubanId);
-      const row = local.get(item.doubanId);
       if (hit) {
         stats[hit.confirmed ? "mediarefConfirmed" : "mediarefUnconfirmed"] += 1;
-        if (row?.tmdbId != null && row.tmdbId !== hit.tmdbId) stats.conflict += 1;
         result.set(item.doubanId, { tmdbId: hit.tmdbId, imdbId: hit.imdbId, traktId: hit.traktId });
-      } else if (row && (row.tmdbId || row.imdbId || row.traktId || row.calibrated)) {
-        // calibrated 且无编号 = 人工确认过“没有对应”，不再现查。
-        stats.local += 1;
-        result.set(item.doubanId, { tmdbId: row.tmdbId, imdbId: row.imdbId, traktId: row.traktId });
       } else {
         pending.push(item);
       }
@@ -133,7 +141,7 @@ class API extends BaseAPI {
       }),
     );
 
-    if (stats.mediarefError > 0 || stats.conflict > 0) {
+    if (stats.mediarefError > 0) {
       console.warn({ event: "id_mapping_anomaly", ...stats });
     }
     return result;

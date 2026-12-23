@@ -3,7 +3,7 @@ import { getContext } from "../middleware";
 
 // Connect JSON 协议，接口定义见 media-ref 仓库 proto/mediaref/v1/*.proto；@media-ref/client 未发布，直接调 HTTP。
 export const MEDIAREF_API = "https://api.mediaref.org";
-export const MEDIAREF_TIMEOUT_MS = 1500;
+export const MEDIAREF_TIMEOUT_MS = 5000;
 const MAX_BATCH = 100;
 
 export interface MediaRefMapping {

@@ -1,7 +1,5 @@
 import assert from "node:assert/strict";
 import test, { describe, mock } from "node:test";
-import { eq } from "drizzle-orm";
-import { doubanMapping } from "../src/db";
 import { api } from "../src/libs/api";
 import { TmdbAPI } from "../src/libs/api/tmdb";
 import { getCatalogPage } from "../src/services/catalog";
@@ -11,9 +9,9 @@ const origin = "https://douban-bridge.baran.wang";
 
 describe("catalog service", { concurrency: false }, () => {
   test("fills only missing mappings and keeps source order", async () => {
-    await withTestContext(async () => {
+    await withTestContext(async (env) => {
       try {
-        await api.db.insert(doubanMapping).values({ doubanId: 1, tmdbId: 101, calibrated: true });
+        await env.KV.put("mediaref:lead:1", JSON.stringify({ tmdbId: 101, imdbId: null, traktId: null }));
         const items = [
           { id: 2, type: "movie", title: "第二项", cover: undefined, year: "2024", description: undefined },
           { id: 1, type: "movie", title: "第一项", cover: undefined, year: "2023", description: undefined },
@@ -93,9 +91,9 @@ describe("catalog service", { concurrency: false }, () => {
   });
 
   test("tmdb-only config with no image results leaves images null", async () => {
-    await withTestContext(async () => {
+    await withTestContext(async (env) => {
       try {
-        await api.db.insert(doubanMapping).values({ doubanId: 1, tmdbId: 101, calibrated: true });
+        await env.KV.put("mediaref:lead:1", JSON.stringify({ tmdbId: 101, imdbId: null, traktId: null }));
         mock.method(api.doubanAPI, "getSubjectCollectionItems", async () => ({
           subject_collection_items: [
             {
@@ -130,10 +128,10 @@ describe("catalog service", { concurrency: false }, () => {
   });
 
   test("a failed TMDB provider falls back without logging a handled error", async () => {
-    await withTestContext(async () => {
+    await withTestContext(async (env) => {
       try {
         let errorCount = 0;
-        await api.db.insert(doubanMapping).values({ doubanId: 1, tmdbId: 101, calibrated: true });
+        await env.KV.put("mediaref:lead:1", JSON.stringify({ tmdbId: 101, imdbId: null, traktId: null }));
         mock.method(api.doubanAPI, "getSubjectCollectionItems", async () => ({
           subject_collection_items: [
             {
@@ -173,16 +171,10 @@ describe("catalog service", { concurrency: false }, () => {
     });
   });
 
-  test("calibrated empty mappings are not rematched on this request", async () => {
-    await withTestContext(async () => {
+  test("cached empty mappings are not rematched on this request", async () => {
+    await withTestContext(async (env) => {
       try {
-        await api.db.insert(doubanMapping).values({
-          doubanId: 1,
-          tmdbId: null,
-          imdbId: null,
-          traktId: null,
-          calibrated: true,
-        });
+        await env.KV.put("mediaref:lead:1", JSON.stringify({ tmdbId: null, imdbId: null, traktId: null }));
         const requested: number[] = [];
         mock.method(api.doubanAPI, "getSubjectCollectionItems", async () => ({
           subject_collection_items: [
@@ -198,11 +190,6 @@ describe("catalog service", { concurrency: false }, () => {
         assert.deepEqual(requested, []);
         assert.equal(result[0].tmdbId, null);
         assert.equal(result[0].imdbId, null);
-        const row = await api.db.query.doubanMapping.findFirst({
-          where: eq(doubanMapping.doubanId, 1),
-        });
-        assert.equal(row?.tmdbId, null);
-        assert.equal(row?.calibrated, true);
       } finally {
         mock.restoreAll();
       }

@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import test, { describe, mock } from "node:test";
 import { app } from "../src/app";
-import { doubanMapping } from "../src/db";
 import { api } from "../src/libs/api";
 import { MEDIAREF_API } from "../src/libs/api/mediaref";
 import { withTestContext } from "./context";
@@ -89,20 +88,37 @@ async function withMediaRef<T>(run: (env: CloudflareBindings, flush: () => Promi
 }
 
 describe("MediaRef id mapping", { concurrency: false }, () => {
-  test("MediaRef hit wins over local and skips lookup and lead submission", async () => {
+  test("MediaRef hit skips lookup and lead submission and is cached locally", async () => {
     await withMediaRef(async (_env, flush) => {
-      await api.db.insert(doubanMapping).values({ doubanId: 1, tmdbId: 999, calibrated: true });
-      const calls = mockMediaRef({ batch: batchResponse({ 1: [mediaItem(1, "movie:278", { imdb: "tt0111161" })] }) });
-      const requested = trackFindExternalId({ tmdbId: 5 });
+      const store = new Map<string, Response>();
+      const prevCaches = globalThis.caches;
+      (globalThis as unknown as { caches: unknown }).caches = {
+        default: {
+          match: async (req: Request) => store.get(req.url)?.clone(),
+          put: async (req: Request, res: Response) => {
+            store.set(req.url, res);
+          },
+        },
+      };
+      try {
+        const calls = mockMediaRef({ batch: batchResponse({ 1: [mediaItem(1, "movie:278", { imdb: "tt0111161" })] }) });
+        const requested = trackFindExternalId({ tmdbId: 5 });
 
-      const result = await api.fetchIdMapping([{ doubanId: 1, type: "movie", title: "肖申克的救赎" }]);
-      await flush();
+        const result = await api.fetchIdMapping([{ doubanId: 1, type: "movie", title: "肖申克的救赎" }]);
+        await flush();
 
-      assert.deepEqual(result.get(1), { tmdbId: 278, imdbId: "tt0111161", traktId: 77 });
-      assert.deepEqual(requested, []);
-      assert.equal(calls.length, 1);
-      assert.equal(calls[0].headers.get("X-API-Key"), "mr-test-key");
-      assert.deepEqual(calls[0].body, { refs: [{ douban: "1" }], includeUnconfirmed: true });
+        assert.deepEqual(result.get(1), { tmdbId: 278, imdbId: "tt0111161", traktId: 77 });
+        assert.deepEqual(requested, []);
+        assert.equal(calls.length, 1);
+        assert.equal(calls[0].headers.get("X-API-Key"), "mr-test-key");
+        assert.deepEqual(calls[0].body, { refs: [{ douban: "1" }], includeUnconfirmed: true });
+
+        const cachedResult = await api.fetchIdMapping([{ doubanId: 1, type: "movie", title: "肖申克的救赎" }]);
+        assert.deepEqual(cachedResult.get(1), { tmdbId: 278, imdbId: "tt0111161", traktId: 77 });
+        assert.equal(calls.length, 1);
+      } finally {
+        (globalThis as unknown as { caches: unknown }).caches = prevCaches;
+      }
     });
   });
 
@@ -145,9 +161,8 @@ describe("MediaRef id mapping", { concurrency: false }, () => {
     });
   });
 
-  test("MediaRef miss falls back to local mapping, then KV lead cache", async () => {
+  test("MediaRef miss falls back to KV lead cache", async () => {
     await withMediaRef(async (env) => {
-      await api.db.insert(doubanMapping).values({ doubanId: 1, tmdbId: 101, imdbId: "tt101" });
       await env.KV.put("mediaref:lead:2", JSON.stringify({ tmdbId: 202, imdbId: null, traktId: null }));
       mockMediaRef({ batch: batchResponse({}) });
       const requested = trackFindExternalId({ tmdbId: 5 });
@@ -157,9 +172,9 @@ describe("MediaRef id mapping", { concurrency: false }, () => {
         { doubanId: 2, type: "movie" },
       ]);
 
-      assert.deepEqual(result.get(1), { tmdbId: 101, imdbId: "tt101", traktId: null });
+      assert.deepEqual(result.get(1), { tmdbId: 5, imdbId: null, traktId: null });
       assert.deepEqual(result.get(2), { tmdbId: 202, imdbId: null, traktId: null });
-      assert.deepEqual(requested, []);
+      assert.deepEqual(requested, [1]);
     });
   });
 
@@ -179,9 +194,9 @@ describe("MediaRef id mapping", { concurrency: false }, () => {
         ),
     ],
   ] as [string, Handler][]) {
-    test(`MediaRef error (${name}) falls back to local behaviour`, async () => {
-      await withMediaRef(async () => {
-        await api.db.insert(doubanMapping).values({ doubanId: 1, tmdbId: 101 });
+    test(`MediaRef error (${name}) falls back to KV lead cache and lookup`, async () => {
+      await withMediaRef(async (env) => {
+        await env.KV.put("mediaref:lead:1", JSON.stringify({ tmdbId: 101, imdbId: null, traktId: null }));
         mock.method(console, "warn", () => {});
         mockMediaRef({ batch });
         const requested = trackFindExternalId({ tmdbId: null });
@@ -350,7 +365,7 @@ describe("MediaRef id mapping", { concurrency: false }, () => {
     });
   });
 
-  test("logs id mapping stats only when MediaRef errors or conflicts occur", async () => {
+  test("logs id mapping stats only when MediaRef errors occur", async () => {
     await withMediaRef(async () => {
       const infos: unknown[][] = [];
       const warns: unknown[][] = [];
@@ -363,22 +378,25 @@ describe("MediaRef id mapping", { concurrency: false }, () => {
       assert.deepEqual(infos, []);
       assert.deepEqual(warns, []);
 
-      await api.db.insert(doubanMapping).values({ doubanId: 1, tmdbId: 999, calibrated: true });
-      await api.fetchIdMapping([{ doubanId: 1, type: "movie" }]);
+      mock.restoreAll();
+      mock.method(console, "info", (...args) => infos.push(args));
+      mock.method(console, "warn", (...args) => warns.push(args));
+      mockMediaRef({ batch: () => new Response("boom", { status: 500 }) });
+      trackFindExternalId();
+
+      await api.fetchIdMapping([{ doubanId: 2, type: "movie" }]);
       assert.deepEqual(infos, []);
-      assert.equal(warns.length, 1);
-      assert.deepEqual(warns[0], [
+      assert.equal(warns.length, 2);
+      assert.deepEqual(warns[1], [
         {
           event: "id_mapping_anomaly",
           total: 1,
-          mediarefConfirmed: 1,
+          mediarefConfirmed: 0,
           mediarefUnconfirmed: 0,
-          local: 0,
           lead: 0,
           found: 0,
-          miss: 0,
-          conflict: 1,
-          mediarefError: 0,
+          miss: 1,
+          mediarefError: 1,
         },
       ]);
     });

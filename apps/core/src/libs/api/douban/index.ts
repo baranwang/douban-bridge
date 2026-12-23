@@ -1,8 +1,6 @@
 import axios from "axios";
 import { load as cheerioLoad } from "cheerio";
-import { and, isNull, ne, or } from "drizzle-orm";
 import { z } from "zod/v4";
-import { doubanMapping } from "@/db";
 import { SECONDS_PER_DAY, SECONDS_PER_HOUR, SECONDS_PER_WEEK } from "../../constants";
 import { BaseAPI, CacheType } from "../base";
 import {
@@ -165,23 +163,7 @@ export class DoubanAPI extends BaseAPI {
         ttl: SECONDS_PER_DAY,
       },
     });
-    const doubanId = z.coerce.number().parse(resp.id?.split("/")?.pop());
-    try {
-      this.context.ctx.waitUntil(
-        this.db
-          .insert(doubanMapping)
-          .values({ imdbId, doubanId })
-          .onConflictDoUpdate({
-            target: doubanMapping.doubanId,
-            set: { imdbId },
-            setWhere: and(
-              isNull(doubanMapping.deletedAt),
-              or(ne(doubanMapping.calibrated, true), isNull(doubanMapping.calibrated)),
-            ),
-          }),
-      );
-    } catch {}
-    return doubanId;
+    return z.coerce.number().parse(resp.id?.split("/")?.pop());
   }
 
   async getModules(type: "movie" | "tv") {

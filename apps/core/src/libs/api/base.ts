@@ -135,6 +135,7 @@ export class BaseAPI {
   }
 
   private async getLocalCache<T>(key: string) {
+    if (typeof caches === "undefined") return null;
     const cache = caches.default;
     const cacheKey = new Request(`https://cache.internal/${key}`);
     const cached = await cache.match(cacheKey);
@@ -144,6 +145,7 @@ export class BaseAPI {
     return null;
   }
   private setLocalCache<T>(key: string, value: T, ttl: number) {
+    if (typeof caches === "undefined") return;
     const cache = caches.default;
     const cacheKey = new Request(`https://cache.internal/${key}`);
     const response = new Response(JSON.stringify(value), {
