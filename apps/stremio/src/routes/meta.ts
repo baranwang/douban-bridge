@@ -47,10 +47,15 @@ metaRoute.get("*", async (c) => {
   const cached = await matchResponseCache(c, { namespace: "meta" });
   if (cached) return cached;
 
-  const { item } = await coreGet<{ item: StremioDetailItem }>(c.env, `/stremio/meta/${doubanId}`, {
-    config: params.config,
-    origin: new URL(c.req.url).origin,
-  });
+  const { item } = await coreGet<{ item: StremioDetailItem }>(
+    c.env,
+    `/stremio/meta/${doubanId}`,
+    {
+      config: params.config,
+      origin: new URL(c.req.url).origin,
+    },
+    { userAgent: c.req.header("user-agent") },
+  );
 
   const meta: MetaResponse = {
     id: `douban:${item.doubanId}`,

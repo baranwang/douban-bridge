@@ -3,6 +3,7 @@ import test, { describe, mock } from "node:test";
 import { app } from "../src/app";
 import { api } from "../src/libs/api";
 import { MEDIAREF_API } from "../src/libs/api/mediaref";
+import { asyncLocalStorage } from "../src/libs/middleware/context";
 import { withTestContext } from "./context";
 
 type Call = { url: string; headers: Headers; body: Record<string, unknown> };
@@ -350,6 +351,27 @@ describe("MediaRef id mapping", { concurrency: false }, () => {
       assert.equal(result.get(1)?.tmdbId, 278);
       assert.deepEqual(bound, [BATCH]);
       assert.equal(calls.length, 0);
+    });
+  });
+
+  test("forwards upstream User-Agent to MediaRef when present", async () => {
+    await withMediaRef(async (env, flush) => {
+      const calls = mockMediaRef({ batch: batchResponse({ 1: [mediaItem(1, "movie:278")] }) });
+      trackFindExternalId();
+
+      const result = await asyncLocalStorage.run(
+        {
+          env,
+          ctx: { waitUntil() {}, passThroughOnException() {} } as unknown as ExecutionContext,
+          userAgent: "Rex/1.2.3",
+        },
+        () => api.fetchIdMapping([{ doubanId: 1, type: "movie" }]),
+      );
+      await flush();
+
+      assert.equal(result.get(1)?.tmdbId, 278);
+      assert.equal(calls.length, 1);
+      assert.equal(calls[0].headers.get("User-Agent"), "Rex/1.2.3");
     });
   });
 

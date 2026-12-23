@@ -34,12 +34,17 @@ catalogRoute.get("*", async (c) => {
   if (cached) return cached;
 
   const getExtra = getExtraFactory(c, params.extra);
-  const data = await coreGet<{ items: StremioCatalogItem[] }>(c.env, `/stremio/catalog/${params.id}`, {
-    config: params.config,
-    skip: getExtra("skip"),
-    genre: getExtra("genre"),
-    origin: new URL(c.req.url).origin,
-  });
+  const data = await coreGet<{ items: StremioCatalogItem[] }>(
+    c.env,
+    `/stremio/catalog/${params.id}`,
+    {
+      config: params.config,
+      skip: getExtra("skip"),
+      genre: getExtra("genre"),
+      origin: new URL(c.req.url).origin,
+    },
+    { userAgent: c.req.header("user-agent") },
+  );
 
   const metas = data.items.map((item) => {
     const result: CatalogMeta = {
