@@ -1,23 +1,10 @@
 import { type CatalogQuery, catalogQuerySchema } from "@douban-bridge/contracts";
-import { getLatestYearlyRanking } from "@douban-bridge/contracts/collections";
-import {
-  type DoubanSubjectCollectionItem,
-  doubanModulesSchema,
-  doubanRecommendSchema,
-  doubanSearchSchema,
-  doubanSubjectCollectionInfoSchema,
-  doubanSubjectCollectionSchema,
-} from "@douban-bridge/contracts/douban";
+import type { DoubanSubjectCollectionItem } from "@douban-bridge/contracts/douban";
 import { z } from "zod/v4";
-import { rexFetch } from "./http";
+import { resolveYearlyRankingId } from "./dynamic-options";
+import { fetchSubjectCollectionItems } from "./frodo";
 
-const DOUBAN_BASE = "https://frodo.douban.com/api/v2";
-const FRODO_KEY = "0ac44ae016490db2204ce0a042db2916";
-const DOUBAN_HEADERS = {
-  Referer: "https://servicewechat.com/wx2f9b06c1de1ccfca/99/page-frame.html",
-  "User-Agent":
-    "Mozilla/5.0 (iPhone; CPU iPhone OS 27_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148 MicroMessenger/8.0.76(0x18004c3a) NetType/WIFI Language/zh_CN",
-};
+export { fetchDoubanModules, fetchRecommendItems, fetchSearchItems, fetchSubjectCollectionInfo } from "./frodo";
 
 const tmdbSearchSchema = z.object({
   results: z.array(
@@ -105,58 +92,10 @@ export async function toVideoItem(item: DoubanSubjectCollectionItem): Promise<Vi
   };
 }
 
-async function frodo<T extends z.ZodType>(path: string, params: Record<string, string | number>, schema: T) {
-  const response = await rexFetch
-    .get(`${DOUBAN_BASE}${path}`, {
-      params: { ...params, apiKey: FRODO_KEY },
-      headers: DOUBAN_HEADERS,
-      successStatus: [200],
-      schema,
-    })
-    .catch(() => {
-      throw new Error("Douban request failed");
-    });
-  if (response.data == null) throw new Error("Douban request failed");
-  return response.data;
-}
-
 export async function getBasicCatalog(query: CatalogQuery): Promise<VideoItem[]> {
   const parsed = catalogQuerySchema.parse(query);
-  const collectionId = getLatestYearlyRanking(parsed.collectionId)?.id ?? parsed.collectionId;
-  const { subject_collection_items: items } = await frodo(
-    `/subject_collection/${collectionId}/items`,
-    { start: parsed.skip, count: 20 },
-    doubanSubjectCollectionSchema,
-  );
+  const collectionId = await resolveYearlyRankingId(parsed.collectionId);
+  const { subject_collection_items: items } = await fetchSubjectCollectionItems(collectionId, parsed.skip);
   if (items.length === 0) return [];
   return Promise.all(items.map((item) => toVideoItem(item)));
-}
-
-export async function fetchSearchItems(query: string, skip = 0): Promise<DoubanSubjectCollectionItem[]> {
-  const q = query.trim();
-  if (!q) throw new Error("搜索关键词不能为空");
-  const { items } = await frodo("/search/weixin", { q, start: skip, count: 20 }, doubanSearchSchema);
-  return items;
-}
-
-export async function fetchRecommendItems(
-  type: "movie" | "tv",
-  tags: string,
-  sort: string,
-  skip = 0,
-): Promise<DoubanSubjectCollectionItem[]> {
-  const { items } = await frodo(`/${type}/recommend`, { tags, start: skip, count: 20, sort }, doubanRecommendSchema);
-  return items;
-}
-
-export async function fetchSubjectCollectionInfo(collectionId: string) {
-  return frodo(
-    `/subject_collection/${encodeURIComponent(collectionId)}`,
-    { for_mobile: 1 },
-    doubanSubjectCollectionInfoSchema,
-  );
-}
-
-export async function fetchDoubanModules(type: "movie" | "tv") {
-  return frodo(`/${type}/modules`, {}, doubanModulesSchema);
 }

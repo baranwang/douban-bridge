@@ -1,9 +1,10 @@
-import { MOVIE_YEARLY_RANKING_ID, TV_YEARLY_RANKING_ID } from "@douban-bridge/contracts/collections";
+import { MOVIE_YEARLY_RANKING_ID, TV_YEARLY_RANKING_ID, YEARLY_RANKINGS } from "@douban-bridge/contracts/collections";
 import { afterEach, beforeEach, describe, expect, rs, test } from "@rstest/core";
 import {
   clearDynamicOptionsCache,
   fetchSelectedCollectionOptions,
   fetchSubCollectionOptions,
+  fetchYearlyRankingOptions,
 } from "../src/dynamic-options";
 import "../src/index";
 
@@ -106,34 +107,34 @@ describe("dynamicOptions loaders", () => {
     const requested: string[] = [];
     rs.spyOn(Widget.http, "get").mockImplementation(async (url) => {
       requested.push(url);
-      if (url.includes("/subject_collection/ECE472UNY")) {
+      if (url.includes("/subject_collection/ECIFGECAA")) {
         return {
           statusCode: 200,
           headers: {},
           data: {
             category_tabs: [
               {
-                category: "2025电影",
+                category: "2026",
                 items: [
-                  { current: true, id: "ECE472UNY", name: "华语" },
-                  { current: false, id: "ECB5AE5EQ", name: "外语" },
+                  { current: true, id: "ECIFGECAA", name: "华语" },
+                  { current: false, id: "ECFVF7N6I", name: "外语" },
                 ],
               },
             ],
           },
         } as never;
       }
-      if (url.includes("/subject_collection/EC2FACYKQ")) {
+      if (url.includes("/subject_collection/ECMZGGH7A")) {
         return {
           statusCode: 200,
           headers: {},
           data: {
             category_tabs: [
               {
-                category: "2025剧集",
+                category: "2026",
                 items: [
-                  { current: false, id: "EC2FACYKQ", name: "华语剧集" },
-                  { current: false, id: "ECHNAB4LY", name: "英美新剧" },
+                  { current: false, id: "ECMZGGH7A", name: "华语剧集" },
+                  { current: false, id: "ECKJGLMDY", name: "英美新剧" },
                 ],
               },
             ],
@@ -151,8 +152,8 @@ describe("dynamicOptions loaders", () => {
       userId: "",
     });
     expect(movieOptions).toEqual([
-      { title: "华语", value: "ECE472UNY" },
-      { title: "外语", value: "ECB5AE5EQ" },
+      { title: "华语", value: "ECIFGECAA" },
+      { title: "外语", value: "ECFVF7N6I" },
     ]);
 
     // Falls back to matching resolvedId when no item has current: true
@@ -164,10 +165,142 @@ describe("dynamicOptions loaders", () => {
       userId: "",
     });
     expect(tvOptions).toEqual([
-      { title: "华语剧集", value: "EC2FACYKQ" },
-      { title: "英美新剧", value: "ECHNAB4LY" },
+      { title: "华语剧集", value: "ECMZGGH7A" },
+      { title: "英美新剧", value: "ECKJGLMDY" },
     ]);
     expect(requested).toHaveLength(2);
+  });
+
+  test("loadMovieYearlyRankings and loadTvYearlyRankings discover newer years, prewarm sub-collections, and cache", async () => {
+    let calls = 0;
+    rs.spyOn(Widget.http, "get").mockImplementation(async (url) => {
+      calls += 1;
+      if (url.includes("/subject_collection/ECIFGECAA")) {
+        return {
+          statusCode: 200,
+          headers: {},
+          data: {
+            category_tabs: [
+              {
+                category: "2027",
+                items: [
+                  { current: false, id: "EC_2027_MOVIE", name: "华语" },
+                  { current: false, id: "EC_2027_FOREIGN", name: "外语" },
+                ],
+              },
+              {
+                category: "2026",
+                items: [
+                  { current: true, id: "ECIFGECAA", name: "华语" },
+                  { current: false, id: "ECFVF7N6I", name: "外语" },
+                ],
+              },
+            ],
+          },
+        } as never;
+      }
+      if (url.includes("/subject_collection/ECMZGGH7A")) {
+        return {
+          statusCode: 200,
+          headers: {},
+          data: {
+            category_tabs: [
+              {
+                category: "2027",
+                items: [
+                  { current: false, id: "EC_2027_TV", name: "华语剧集" },
+                  { current: false, id: "EC_2027_US", name: "英美新剧" },
+                ],
+              },
+            ],
+          },
+        } as never;
+      }
+      throw new Error(`unexpected url ${url}`);
+    });
+
+    const movieYears = await loadMovieYearlyRankings({
+      collectionId: MOVIE_YEARLY_RANKING_ID,
+      subCollectionId: "",
+      page: "1",
+      sk: "",
+      userId: "",
+    });
+    expect(movieYears[0]).toEqual({ title: "最新年度", value: MOVIE_YEARLY_RANKING_ID });
+    expect(movieYears[1]).toEqual({ title: "豆瓣 2027 评分最高电影", value: "EC_2027_MOVIE" });
+    expect(movieYears[2]).toEqual({ title: "豆瓣 2026 评分最高电影", value: "ECIFGECAA" });
+    expect(movieYears).toHaveLength(YEARLY_RANKINGS[MOVIE_YEARLY_RANKING_ID].length + 2);
+    expect(calls).toBe(1);
+
+    // Sub-collections for 最新年度 (2027) and 2026 are already prewarmed — 0 extra HTTP requests
+    const latestMovieSubs = await loadSubCollections({
+      collectionId: MOVIE_YEARLY_RANKING_ID,
+      subCollectionId: "",
+      page: "1",
+      sk: "",
+      userId: "",
+    });
+    expect(latestMovieSubs).toEqual([
+      { title: "华语", value: "EC_2027_MOVIE" },
+      { title: "外语", value: "EC_2027_FOREIGN" },
+    ]);
+    expect(calls).toBe(1);
+
+    // L2 Widget.storage hit after clearing memory cache for both yearly rankings and latest sub-collections
+    clearDynamicOptionsCache();
+    const fromStorage = await fetchYearlyRankingOptions(MOVIE_YEARLY_RANKING_ID);
+    expect(fromStorage[1]).toEqual({ title: "豆瓣 2027 评分最高电影", value: "EC_2027_MOVIE" });
+    const subsFromStorage = await fetchSubCollectionOptions(MOVIE_YEARLY_RANKING_ID);
+    expect(subsFromStorage).toEqual([
+      { title: "华语", value: "EC_2027_MOVIE" },
+      { title: "外语", value: "EC_2027_FOREIGN" },
+    ]);
+    expect(calls).toBe(1);
+
+    // TV yearly rankings load independently
+    const tvYears = await loadTvYearlyRankings({
+      collectionId: TV_YEARLY_RANKING_ID,
+      subCollectionId: "",
+      page: "1",
+      sk: "",
+      userId: "",
+    });
+    expect(tvYears[1]).toEqual({ title: "豆瓣 2027 评分最高剧集", value: "EC_2027_TV" });
+    expect(calls).toBe(2);
+  });
+
+  test("loadMovieYearlyRankings falls back to static enum without caching failures and recovers on retry", async () => {
+    let attempts = 0;
+    rs.spyOn(Widget.http, "get").mockImplementation(async () => {
+      attempts += 1;
+      if (attempts === 1) throw new Error("network error");
+      if (attempts === 2) return { statusCode: 200, headers: {}, data: { category_tabs: [] } } as never;
+      return {
+        statusCode: 200,
+        headers: {},
+        data: {
+          category_tabs: [
+            {
+              category: "2027",
+              items: [{ current: false, id: "EC_2027_RECOVERED", name: "华语" }],
+            },
+          ],
+        },
+      } as never;
+    });
+
+    const fallbackFromError = await fetchYearlyRankingOptions(MOVIE_YEARLY_RANKING_ID);
+    expect(fallbackFromError).toEqual([
+      { title: "最新年度", value: MOVIE_YEARLY_RANKING_ID },
+      ...YEARLY_RANKINGS[MOVIE_YEARLY_RANKING_ID].map((item) => ({ title: item.name, value: item.id })),
+    ]);
+
+    const fallbackFromEmpty = await fetchYearlyRankingOptions(MOVIE_YEARLY_RANKING_ID);
+    expect(fallbackFromEmpty[1]).toEqual({ title: "豆瓣 2026 评分最高电影", value: "ECIFGECAA" });
+
+    const recovered = await fetchYearlyRankingOptions(MOVIE_YEARLY_RANKING_ID);
+    expect(recovered[1]).toEqual({ title: "豆瓣 2027 评分最高电影", value: "EC_2027_RECOVERED" });
+    expect(attempts).toBe(3);
   });
 
   test("loadSubCollections returns empty array when no multi-item tab exists or on network failure", async () => {

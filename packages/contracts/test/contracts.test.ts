@@ -1,7 +1,20 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { DEFAULT_COLLECTION_IDS, getLatestYearlyRanking, MOVIE_YEARLY_RANKING_ID } from "../src/collections";
-import { doubanRecommendSchema, doubanSearchSchema, doubanSubjectCollectionSchema, doubanSubjectDetailSchema } from "../src/douban";
+import {
+  DEFAULT_COLLECTION_IDS,
+  getLatestYearlyRanking,
+  MOVIE_YEARLY_RANKING_ID,
+  mergeYearlyRankingsFromTabs,
+  parseYearlyRankingsFromTabs,
+  TV_YEARLY_RANKING_ID,
+  YEARLY_RANKINGS,
+} from "../src/collections";
+import {
+  doubanRecommendSchema,
+  doubanSearchSchema,
+  doubanSubjectCollectionSchema,
+  doubanSubjectDetailSchema,
+} from "../src/douban";
 import {
   imageProviderSchema,
   imageProvidersSchema,
@@ -79,9 +92,57 @@ test("non-critical ids and images degrade without failing the page", () => {
 
 test("default collections and yearly ranking ids stay stable", () => {
   assert.equal(DEFAULT_COLLECTION_IDS.length, 13);
-  assert.equal(getLatestYearlyRanking(MOVIE_YEARLY_RANKING_ID)?.id, "ECE472UNY");
+  assert.equal(getLatestYearlyRanking(MOVIE_YEARLY_RANKING_ID)?.id, "ECIFGECAA");
+  assert.equal(getLatestYearlyRanking(TV_YEARLY_RANKING_ID)?.id, "ECMZGGH7A");
   assert.ok(DEFAULT_COLLECTION_IDS.includes("movie_top250"));
   assert.ok(DEFAULT_COLLECTION_IDS.includes("tv_hot"));
+});
+
+test("yearly rankings parse live category_tabs and merge with static fallback", () => {
+  const parsed = parseYearlyRankingsFromTabs(MOVIE_YEARLY_RANKING_ID, [
+    {
+      category: "2027",
+      items: [
+        { current: false, id: "EC_2027_MOVIE", name: "华语" },
+        { current: false, id: "EC_2027_FOREIGN", name: "外语" },
+      ],
+    },
+    {
+      category: "2026电影",
+      items: [{ current: true, id: "EC_2026_UPDATED", name: "华语" }],
+    },
+    {
+      category: "202701",
+      items: [{ current: false, id: "INVALID_YEAR", name: "华语" }],
+    },
+    {
+      category: "喜剧",
+      items: [{ current: false, id: "movie_comedy", name: "高分经典" }],
+    },
+    {
+      category: "2028",
+      items: [{ current: false, id: "../bad", name: "非法" }],
+    },
+  ]);
+
+  assert.deepEqual(parsed, [
+    { id: "EC_2027_MOVIE", year: 2027, name: "豆瓣 2027 评分最高电影" },
+    { id: "EC_2026_UPDATED", year: 2026, name: "豆瓣 2026 评分最高电影" },
+  ]);
+
+  const merged = mergeYearlyRankingsFromTabs(MOVIE_YEARLY_RANKING_ID, [
+    {
+      category: "2027",
+      items: [{ current: false, id: "EC_2027_MOVIE", name: "华语" }],
+    },
+  ]);
+  assert.equal(merged[0]?.year, 2027);
+  assert.equal(merged[0]?.id, "EC_2027_MOVIE");
+  assert.equal(merged[1]?.year, 2026);
+  assert.equal(merged[1]?.id, "ECIFGECAA");
+  assert.equal(merged.length, YEARLY_RANKINGS[MOVIE_YEARLY_RANKING_ID].length + 1);
+
+  assert.deepEqual(mergeYearlyRankingsFromTabs(TV_YEARLY_RANKING_ID, []), YEARLY_RANKINGS[TV_YEARLY_RANKING_ID]);
 });
 
 test("moved Douban schema still parses a public collection envelope", () => {

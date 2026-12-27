@@ -43,16 +43,23 @@ describe("compiled Rex bundle", () => {
               expect(options?.headers?.["X-User-Id"]).toBe("user-1");
               return { statusCode: 200, data: { items: [] }, headers: {} };
             }
-            if (url.includes("/subject_collection/ECE472UNY")) {
+            if (url.includes("/subject_collection/ECIFGECAA")) {
               return {
                 statusCode: 200,
                 data: {
                   category_tabs: [
                     {
-                      category: "2025",
+                      category: "2027",
                       items: [
-                        { current: true, id: "ECE472UNY", name: "华语" },
-                        { current: false, id: "ECB5AE5EQ", name: "外语" },
+                        { current: false, id: "EC_2027_MOVIE", name: "华语" },
+                        { current: false, id: "EC_2027_FOREIGN", name: "外语" },
+                      ],
+                    },
+                    {
+                      category: "2026",
+                      items: [
+                        { current: true, id: "ECIFGECAA", name: "华语" },
+                        { current: false, id: "ECFVF7N6I", name: "外语" },
                       ],
                     },
                   ],
@@ -112,6 +119,8 @@ describe("compiled Rex bundle", () => {
     expect(typeof context.loadMovieRecommendCatalog).toBe("function");
     expect(typeof context.loadTvRecommendCatalog).toBe("function");
     expect(typeof context.loadSearch).toBe("function");
+    expect(typeof context.loadMovieYearlyRankings).toBe("function");
+    expect(typeof context.loadTvYearlyRankings).toBe("function");
     expect(typeof context.loadSubCollections).toBe("function");
     expect(typeof context.loadSelectedCollections).toBe("function");
     expect(typeof context.loadTvRecommendSubGenres).toBe("function");
@@ -128,25 +137,32 @@ describe("compiled Rex bundle", () => {
         (option) => option.value === MOVIE_YEARLY_RANKING_ID && option.title === "最新年度",
       ),
     ).toBe(true);
-    expect(
-      metadata.modules
-        .find((mod) => mod.id === "tv_yearly")
-        ?.params?.find((param) => param.name === "collectionId")
-        ?.enumOptions?.some((option) => option.value === TV_YEARLY_RANKING_ID),
-    ).toBe(true);
+    expect(collectionId?.dynamicOptions).toEqual({ functionName: "loadMovieYearlyRankings" });
+    const tvCollectionId = metadata.modules
+      .find((mod) => mod.id === "tv_yearly")
+      ?.params?.find((param) => param.name === "collectionId");
+    expect(tvCollectionId?.enumOptions?.some((option) => option.value === TV_YEARLY_RANKING_ID)).toBe(true);
+    expect(tvCollectionId?.dynamicOptions).toEqual({ functionName: "loadTvYearlyRankings" });
 
     const loadDefault = context.loadDefaultCatalog as (params: Record<string, unknown>) => Promise<VideoItem[]>;
     const items = await loadDefault({ collectionId: "movie_top250", sk: "sk_test", userId: "user-1" });
     expect(items).toHaveLength(0);
     expect(local).toBe(0);
 
+    const loadMovieYears = context.loadMovieYearlyRankings as (
+      params: Record<string, unknown>,
+    ) => Promise<WidgetModuleParamOption[]>;
+    const movieYearOptions = await loadMovieYears({});
+    expect(movieYearOptions[0]).toEqual({ title: "最新年度", value: MOVIE_YEARLY_RANKING_ID });
+    expect(movieYearOptions[1]).toEqual({ title: "豆瓣 2027 评分最高电影", value: "EC_2027_MOVIE" });
+
     const loadSub = context.loadSubCollections as (
       params: Record<string, unknown>,
     ) => Promise<WidgetModuleParamOption[]>;
     const subOptions = await loadSub({ collectionId: MOVIE_YEARLY_RANKING_ID });
     expect(subOptions).toEqual([
-      { title: "华语", value: "ECE472UNY" },
-      { title: "外语", value: "ECB5AE5EQ" },
+      { title: "华语", value: "EC_2027_MOVIE" },
+      { title: "外语", value: "EC_2027_FOREIGN" },
     ]);
 
     const loadSelected = context.loadSelectedCollections as (

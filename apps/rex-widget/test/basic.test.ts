@@ -9,6 +9,7 @@ import {
   getBasicCatalog,
   toVideoItem,
 } from "../src/basic";
+import { clearDynamicOptionsCache } from "../src/dynamic-options";
 
 const SOURCE = {
   subject_collection_items: [
@@ -46,11 +47,13 @@ function mockWidget(opts?: {
 
 describe("basic Douban source", () => {
   beforeEach(() => {
+    clearDynamicOptionsCache();
     Widget.storage.clear();
   });
 
   afterEach(() => {
     rs.restoreAllMocks();
+    clearDynamicOptionsCache();
     Widget.storage.clear();
   });
 
@@ -133,10 +136,43 @@ describe("basic Douban source", () => {
     expect(requests).not.toContain("search/movie");
   });
 
-  test("yearly rankings resolve the latest id and subcollections load directly", async () => {
-    const yearly = mockWidget();
+  test("yearly rankings resolve dynamically from category_tabs, fall back to static latest, and subcollections load directly", async () => {
+    const dynamicYearly = mockWidget({
+      http: (url) => {
+        if (url.includes("/subject_collection/ECIFGECAA") && url.includes("for_mobile=1")) {
+          return {
+            statusCode: 200,
+            data: {
+              category_tabs: [
+                {
+                  category: "2027",
+                  items: [{ current: false, id: "EC_2027_MOVIE", name: "华语" }],
+                },
+                {
+                  category: "2026",
+                  items: [{ current: true, id: "ECIFGECAA", name: "华语" }],
+                },
+              ],
+            },
+          };
+        }
+        return { statusCode: 200, data: SOURCE };
+      },
+    });
     await getBasicCatalog({ collectionId: MOVIE_YEARLY_RANKING_ID, skip: 0 });
-    expect(yearly.some((url) => url.includes("subject_collection/ECE472UNY/items"))).toBe(true);
+    expect(dynamicYearly.some((url) => url.includes("subject_collection/EC_2027_MOVIE/items"))).toBe(true);
+
+    rs.restoreAllMocks();
+    clearDynamicOptionsCache();
+    Widget.storage.clear();
+    const fallbackYearly = mockWidget({
+      http: (url) => {
+        if (url.includes("for_mobile=1")) return { statusCode: 502, data: null };
+        return { statusCode: 200, data: SOURCE };
+      },
+    });
+    await getBasicCatalog({ collectionId: MOVIE_YEARLY_RANKING_ID, skip: 0 });
+    expect(fallbackYearly.some((url) => url.includes("subject_collection/ECIFGECAA/items"))).toBe(true);
 
     rs.restoreAllMocks();
     const subcollection = mockWidget({

@@ -1,12 +1,16 @@
 import type { ManifestCatalog } from "@stremio-addon/sdk";
 import pLimit from "p-limit";
-import { api, DoubanAPI } from "./api";
+import { api } from "./api";
 import {
   COLLECTION_CONFIGS,
   DEFAULT_COLLECTION_IDS,
   getLatestYearlyRanking,
   isYearlyRankingId,
+  MOVIE_YEARLY_RANKING_ID,
+  TV_YEARLY_RANKING_ID,
   YEARLY_RANKING_CONFIGS,
+  type YearlyRankingId,
+  type YearlyRankingItem,
 } from "./collections";
 import type { Config } from "./config";
 
@@ -16,6 +20,32 @@ export const getCatalogs = async (config: Config) => {
 
   const catalogIdsSet = new Set(config.catalogIds || DEFAULT_COLLECTION_IDS);
   const catalogMap = new Map([...COLLECTION_CONFIGS, ...YEARLY_RANKING_CONFIGS].map((item) => [item.id, item]));
+
+  const hasUnknownCatalogId = Array.from(catalogIdsSet).some((id) => !catalogMap.has(id));
+  const yearlyRankingTargets: Array<{ rankingId: YearlyRankingId; type: "movie" | "series" }> = [];
+  if (hasUnknownCatalogId || catalogIdsSet.has(MOVIE_YEARLY_RANKING_ID)) {
+    yearlyRankingTargets.push({ rankingId: MOVIE_YEARLY_RANKING_ID, type: "movie" });
+  }
+  if (hasUnknownCatalogId || catalogIdsSet.has(TV_YEARLY_RANKING_ID)) {
+    yearlyRankingTargets.push({ rankingId: TV_YEARLY_RANKING_ID, type: "series" });
+  }
+
+  const latestYearlyMap = new Map<YearlyRankingId, YearlyRankingItem>();
+  if (yearlyRankingTargets.length > 0) {
+    await Promise.all(
+      yearlyRankingTargets.map(async ({ rankingId, type }) => {
+        const items = await api.doubanAPI.getYearlyRankings(rankingId);
+        if (items[0]) {
+          latestYearlyMap.set(rankingId, items[0]);
+        }
+        for (const item of items) {
+          if (!catalogMap.has(item.id)) {
+            catalogMap.set(item.id, { ...item, type, hasGenre: false });
+          }
+        }
+      }),
+    );
+  }
 
   if (config.dynamicCollections) {
     const categories = [
@@ -60,7 +90,7 @@ export const getCatalogs = async (config: Config) => {
           ...item,
         };
         if (isYearlyRankingId(item.id)) {
-          const latest = getLatestYearlyRanking(item.id);
+          const latest = latestYearlyMap.get(item.id) ?? getLatestYearlyRanking(item.id);
           if (latest) {
             result.name = latest.name;
             collectionId = latest.id;

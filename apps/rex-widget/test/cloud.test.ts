@@ -279,22 +279,22 @@ describe("cloud mode, fallback, and metadata", () => {
       return { statusCode: 200, data: { items: [] } };
     });
     await loadYearlyCatalog({
-      collectionId: "ECE472UNY",
-      subCollectionId: "ECB5AE5EQ",
+      collectionId: "ECIFGECAA",
+      subCollectionId: "ECFVF7N6I",
       page: "1",
       sk: SK,
       userId: "",
     });
-    expect(new URL(requested).pathname).toBe("/v1/catalog/ECB5AE5EQ");
+    expect(new URL(requested).pathname).toBe("/v1/catalog/ECFVF7N6I");
 
     await loadYearlyCatalog({
       collectionId: MOVIE_YEARLY_RANKING_ID,
-      subCollectionId: "ECB5AE5EQ",
+      subCollectionId: "ECFVF7N6I",
       page: "1",
       sk: SK,
       userId: "",
     });
-    expect(new URL(requested).pathname).toBe("/v1/catalog/ECB5AE5EQ");
+    expect(new URL(requested).pathname).toBe("/v1/catalog/ECFVF7N6I");
 
     await loadYearlyCatalog({
       collectionId: MOVIE_YEARLY_RANKING_ID,
@@ -303,7 +303,7 @@ describe("cloud mode, fallback, and metadata", () => {
       sk: SK,
       userId: "",
     });
-    expect(new URL(requested).pathname).toBe("/v1/catalog/ECE472UNY");
+    expect(new URL(requested).pathname).toBe(`/v1/catalog/${MOVIE_YEARLY_RANKING_ID}`);
   });
 
   test("genre catalog uses subCollectionId when selected and falls back to collectionId", async () => {
@@ -488,8 +488,10 @@ describe("cloud mode, fallback, and metadata", () => {
     expect(movieYearly?.functionName).toBe("loadYearlyCatalog");
     expect(tvYearly?.functionName).toBe("loadYearlyCatalog");
 
-    const movieYearOptions = movieYearly?.params?.find((param) => param.name === "collectionId")?.enumOptions ?? [];
-    const tvYearOptions = tvYearly?.params?.find((param) => param.name === "collectionId")?.enumOptions ?? [];
+    const movieYearParam = movieYearly?.params?.find((param) => param.name === "collectionId");
+    const tvYearParam = tvYearly?.params?.find((param) => param.name === "collectionId");
+    const movieYearOptions = movieYearParam?.enumOptions ?? [];
+    const tvYearOptions = tvYearParam?.enumOptions ?? [];
     expect(movieYearOptions[0]).toEqual({ title: "最新年度", value: MOVIE_YEARLY_RANKING_ID });
     expect(tvYearOptions[0]).toEqual({ title: "最新年度", value: TV_YEARLY_RANKING_ID });
     expect(movieYearOptions.map((option) => option.value)).toEqual([
@@ -500,6 +502,8 @@ describe("cloud mode, fallback, and metadata", () => {
       TV_YEARLY_RANKING_ID,
       ...YEARLY_RANKINGS[TV_YEARLY_RANKING_ID].map((item) => item.id),
     ]);
+    expect(movieYearParam?.dynamicOptions).toEqual({ functionName: "loadMovieYearlyRankings" });
+    expect(tvYearParam?.dynamicOptions).toEqual({ functionName: "loadTvYearlyRankings" });
 
     for (const mod of [movieYearly, tvYearly]) {
       expect(mod?.params?.find((param) => param.name === "subCollectionId")?.dynamicOptions).toEqual({

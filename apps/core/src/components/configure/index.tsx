@@ -30,6 +30,8 @@ import {
   MOVIE_YEARLY_RANKING_ID,
   TV_GENRE_CONFIGS,
   TV_YEARLY_RANKING_ID,
+  type YearlyRankingId,
+  type YearlyRankingItem,
 } from "@/libs/collections";
 import type { Config } from "@/libs/config";
 import type { PublicUser } from "@/libs/public-user";
@@ -45,11 +47,17 @@ export interface ConfigureProps {
   config: Config;
   manifestUrl: string;
   user?: PublicUser;
+  yearlyRankings?: Partial<Record<YearlyRankingId, YearlyRankingItem[]>>;
 }
 
 const client = hc<ConfigureRoute>("/configure");
 
-export const Configure: FC<ConfigureProps> = ({ config: initialConfig, manifestUrl: initialManifestUrl, user }) => {
+export const Configure: FC<ConfigureProps> = ({
+  config: initialConfig,
+  manifestUrl: initialManifestUrl,
+  user,
+  yearlyRankings,
+}) => {
   const [manifestUrl, setManifestUrl] = useState(initialManifestUrl);
   const [savedConfig, setSavedConfig] = useState(initialConfig);
   const isStarredUser = !!user?.hasStarred;
@@ -219,6 +227,7 @@ export const Configure: FC<ConfigureProps> = ({ config: initialConfig, manifestU
                           <YearlyRankingDrawer
                             yearlyRankingId={MOVIE_YEARLY_RANKING_ID}
                             title="豆瓣年度评分最高电影"
+                            items={yearlyRankings?.[MOVIE_YEARLY_RANKING_ID]}
                             catalogIds={field.state.value}
                             onToggle={handleChange}
                           />
@@ -240,6 +249,7 @@ export const Configure: FC<ConfigureProps> = ({ config: initialConfig, manifestU
                           <YearlyRankingDrawer
                             yearlyRankingId={TV_YEARLY_RANKING_ID}
                             title="豆瓣年度评分最高剧集"
+                            items={yearlyRankings?.[TV_YEARLY_RANKING_ID]}
                             catalogIds={field.state.value}
                             onToggle={handleChange}
                           />

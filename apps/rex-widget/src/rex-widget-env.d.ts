@@ -422,7 +422,7 @@ interface MovieYearlyLoadYearlyCatalogParams extends DoubanBridge.GlobalParams, 
      * 年度
      * @default '__movie_yearly_ranking__'
      */
-    collectionId: '__movie_yearly_ranking__' | 'ECE472UNY' | 'ECBE7RX5A' | 'ECQ46F7XI' | 'ECKA55LSA' | 'ECWY6B2GQ' | 'EC2A5MRIY' | 'ECFYHQBWQ' | '2018_movie_1' | '2017_movie_chinese_score' | '2016_movie_451' | '2015_movie_3' | '2014_movie_2';
+    collectionId: string;
     /** 分类 */
     subCollectionId: string;
     /**
@@ -444,7 +444,7 @@ interface TvYearlyLoadYearlyCatalogParams extends DoubanBridge.GlobalParams, Vid
      * 年度
      * @default '__tv_yearly_ranking__'
      */
-    collectionId: '__tv_yearly_ranking__' | 'EC2FACYKQ' | 'ECYA7RAZQ' | 'ECTE6EOZA' | 'ECWU56XUI' | 'ECOY56I6Y' | 'ECCM5TXSI' | 'ECR4HOW3I' | '2018_tv_23' | '2017_tv_domestic_score' | '2016_tv_478' | '2015_tv_6' | '2014_tv_14';
+    collectionId: string;
     /** 分类 */
     subCollectionId: string;
     /**
@@ -593,6 +593,16 @@ declare let loadYearlyCatalog: (params: LoadYearlyCatalogParams) => LoadYearlyCa
 /** Dynamic options loader: loadSubCollections */
 declare let loadSubCollections: (params: MovieGenreLoadGenreCatalogParams | TvGenreLoadGenreCatalogParams | MovieYearlyLoadYearlyCatalogParams | TvYearlyLoadYearlyCatalogParams) => Array<WidgetModuleParamOption> | Promise<Array<WidgetModuleParamOption>>;
 //#endregion dynamicOptions:loadSubCollections
+
+//#region dynamicOptions:loadMovieYearlyRankings
+/** Dynamic options loader: loadMovieYearlyRankings */
+declare let loadMovieYearlyRankings: (params: MovieYearlyLoadYearlyCatalogParams) => Array<WidgetModuleParamOption> | Promise<Array<WidgetModuleParamOption>>;
+//#endregion dynamicOptions:loadMovieYearlyRankings
+
+//#region dynamicOptions:loadTvYearlyRankings
+/** Dynamic options loader: loadTvYearlyRankings */
+declare let loadTvYearlyRankings: (params: TvYearlyLoadYearlyCatalogParams) => Array<WidgetModuleParamOption> | Promise<Array<WidgetModuleParamOption>>;
+//#endregion dynamicOptions:loadTvYearlyRankings
 
 //#region dynamicOptions:loadSelectedCollections
 /** Dynamic options loader: loadSelectedCollections */
