@@ -303,6 +303,97 @@ describe("dynamicOptions loaders", () => {
     expect(attempts).toBe(3);
   });
 
+  test("loadYearlyCatalog rejects stale prior-year subCollectionId on cold start, L2 storage, and offline fallback", async () => {
+    const requestedCatalogs: string[] = [];
+    let frodoCalls = 0;
+    rs.spyOn(Widget.http, "get").mockImplementation(async (url) => {
+      const parsed = new URL(url);
+      if (parsed.hostname === "frodo.douban.com") {
+        frodoCalls += 1;
+        return {
+          statusCode: 200,
+          headers: {},
+          data: {
+            category_tabs: [
+              {
+                category: "2026",
+                items: [
+                  { current: true, id: "ECIFGECAA", name: "华语" },
+                  { current: false, id: "ECFVF7N6I", name: "外语" },
+                ],
+              },
+              {
+                category: "2025",
+                items: [
+                  { current: false, id: "ECE472UNY", name: "华语" },
+                  { current: false, id: "ECB5AE5EQ", name: "外语" },
+                ],
+              },
+            ],
+          },
+        } as never;
+      }
+      requestedCatalogs.push(parsed.pathname);
+      return { statusCode: 200, headers: {}, data: { items: [] } } as never;
+    });
+
+    // Cold start (empty memory + storage): stale 2025 subCollectionId (华语 & 外语) must NOT load 2025
+    await loadYearlyCatalog({
+      collectionId: MOVIE_YEARLY_RANKING_ID,
+      subCollectionId: "ECE472UNY",
+      page: "1",
+      sk: SK,
+      userId: "",
+    });
+    expect(requestedCatalogs[requestedCatalogs.length - 1]).toBe(`/v1/catalog/${MOVIE_YEARLY_RANKING_ID}`);
+    expect(frodoCalls).toBe(1);
+
+    // Cross-JSContext cold memory cache (only Widget.storage populated): rejects stale 2025 外语 with 0 extra Frodo calls
+    clearDynamicOptionsCache();
+    await loadYearlyCatalog({
+      collectionId: MOVIE_YEARLY_RANKING_ID,
+      subCollectionId: "ECB5AE5EQ",
+      page: "1",
+      sk: SK,
+      userId: "",
+    });
+    expect(requestedCatalogs[requestedCatalogs.length - 1]).toBe(`/v1/catalog/${MOVIE_YEARLY_RANKING_ID}`);
+    expect(frodoCalls).toBe(1);
+
+    // Valid 2026 外语 subCollectionId is preserved
+    await loadYearlyCatalog({
+      collectionId: MOVIE_YEARLY_RANKING_ID,
+      subCollectionId: "ECFVF7N6I",
+      page: "1",
+      sk: SK,
+      userId: "",
+    });
+    expect(requestedCatalogs[requestedCatalogs.length - 1]).toBe("/v1/catalog/ECFVF7N6I");
+    expect(frodoCalls).toBe(1);
+
+    // Even when Frodo is unreachable on cold start, known older primary year IDs are still rejected
+    rs.restoreAllMocks();
+    clearDynamicOptionsCache();
+    Widget.storage.clear();
+    rs.spyOn(Widget.http, "get").mockImplementation(async (url) => {
+      const parsed = new URL(url);
+      if (parsed.hostname === "frodo.douban.com") {
+        throw new Error("frodo unreachable");
+      }
+      requestedCatalogs.push(parsed.pathname);
+      return { statusCode: 200, headers: {}, data: { items: [] } } as never;
+    });
+
+    await loadYearlyCatalog({
+      collectionId: MOVIE_YEARLY_RANKING_ID,
+      subCollectionId: "ECE472UNY",
+      page: "1",
+      sk: SK,
+      userId: "",
+    });
+    expect(requestedCatalogs[requestedCatalogs.length - 1]).toBe(`/v1/catalog/${MOVIE_YEARLY_RANKING_ID}`);
+  });
+
   test("loadSubCollections returns empty array when no multi-item tab exists or on network failure", async () => {
     let attempts = 0;
     rs.spyOn(Widget.http, "get").mockImplementation(async (url) => {

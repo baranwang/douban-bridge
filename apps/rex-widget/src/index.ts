@@ -72,9 +72,9 @@ function pageSkip(page?: string | number) {
   return (value - 1) * 20;
 }
 
-function queryFromParams(params: { collectionId: string; subCollectionId?: string; page?: string | number }) {
+async function queryFromParams(params: { collectionId: string; subCollectionId?: string; page?: string | number }) {
   const skip = pageSkip(params.page);
-  const targetId = resolveSubCollectionId(params.collectionId, params.subCollectionId);
+  const targetId = await resolveSubCollectionId(params.collectionId, params.subCollectionId);
   return catalogQuerySchema.parse({ collectionId: targetId, skip });
 }
 
@@ -84,7 +84,7 @@ const loadCatalogForWidget = async (
     subCollectionId?: string;
     page?: string | number;
   },
-) => loadCatalog(queryFromParams(params), (params.sk ?? "").trim(), params.userId ?? "");
+) => loadCatalog(await queryFromParams(params), (params.sk ?? "").trim(), params.userId ?? "");
 
 loadDefaultCatalog = loadCatalogForWidget;
 loadGenreCatalog = loadCatalogForWidget;
