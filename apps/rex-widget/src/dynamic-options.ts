@@ -2,8 +2,10 @@ import { catalogQuerySchema } from "@douban-bridge/contracts";
 import {
   getLatestYearlyRanking,
   isYearlyRankingId,
+  MOVIE_YEARLY_RANKING_ID,
   mergeYearlyRankings,
   parseYearlyRankingsFromTabs,
+  TV_YEARLY_RANKING_ID,
   YEARLY_RANKINGS,
   type YearlyRankingId,
   type YearlyRankingItem,
@@ -15,6 +17,11 @@ const CACHE_TTL_MS = 24 * 60 * 60 * 1000;
 const SUB_COLLECTION_STORAGE_PREFIX = "douban.bridge.sub_collections:";
 const SELECTED_COLLECTION_STORAGE_PREFIX = "douban.bridge.selected_collections:";
 const YEARLY_RANKING_STORAGE_PREFIX = "douban.bridge.yearly_rankings:";
+
+const STATIC_YEARLY_PRIMARY_IDS = new Set([
+  ...YEARLY_RANKINGS[MOVIE_YEARLY_RANKING_ID].map((item) => item.id),
+  ...YEARLY_RANKINGS[TV_YEARLY_RANKING_ID].map((item) => item.id),
+]);
 
 type CacheEntry<T> = {
   expiresAt: number;
@@ -238,12 +245,44 @@ export function getCachedSelectedCollections(type: "movie" | "tv"): WidgetModule
   return readMemoryCache(selectedCollectionCache, type);
 }
 
-export function resolveSubCollectionId(collectionId: string, subCollectionId?: string): string {
+async function readCachedSubCollections(resolvedId: string): Promise<WidgetModuleParamOption[] | undefined> {
+  const memHit = readMemoryCache(subCollectionCache, resolvedId);
+  if (memHit) return memHit;
+  const storageHit = await readStorageCache(`${SUB_COLLECTION_STORAGE_PREFIX}${resolvedId}`);
+  if (storageHit) {
+    writeMemoryCache(subCollectionCache, resolvedId, storageHit);
+    return storageHit;
+  }
+  return undefined;
+}
+
+export async function resolveSubCollectionId(collectionId: string, subCollectionId?: string): Promise<string> {
   const trimmed = String(subCollectionId ?? "").trim();
   if (!trimmed) return collectionId;
-  const resolvedId =
-    getCachedLatestYearlyRankingId(collectionId) ?? getLatestYearlyRanking(collectionId)?.id ?? collectionId;
-  const cached = readMemoryCache(subCollectionCache, resolvedId);
+
+  if (isYearlyRankingId(collectionId)) {
+    const validOptions = await fetchSubCollectionOptions(collectionId);
+    if (validOptions.length > 0) {
+      return validOptions.some((option) => option.value === trimmed) ? trimmed : collectionId;
+    }
+    if (YEARLY_RANKINGS[collectionId].slice(1).some((item) => item.id === trimmed)) {
+      return collectionId;
+    }
+    return trimmed;
+  }
+
+  if (STATIC_YEARLY_PRIMARY_IDS.has(collectionId)) {
+    const validOptions = await fetchSubCollectionOptions(collectionId);
+    if (validOptions.length > 0) {
+      return validOptions.some((option) => option.value === trimmed) ? trimmed : collectionId;
+    }
+    if (trimmed !== collectionId && STATIC_YEARLY_PRIMARY_IDS.has(trimmed)) {
+      return collectionId;
+    }
+    return trimmed;
+  }
+
+  const cached = await readCachedSubCollections(collectionId);
   if (cached && !cached.some((option) => option.value === trimmed)) {
     return collectionId;
   }
