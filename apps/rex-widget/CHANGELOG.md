@@ -1,5 +1,11 @@
 # @rexnow/douban
 
+## 0.8.0
+
+### Minor Changes
+
+- ab3ea44: 新增 2026 豆瓣年度评分最高电影与剧集榜单枚举，并将年度榜单列表与「最新年度」解析改为通过豆瓣 `category_tabs` 动态获取（保留静态枚举作为降级兜底）。
+
 ## 0.7.0
 
 ### Minor Changes
