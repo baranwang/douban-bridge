@@ -4,7 +4,7 @@ import type { StremioCatalogItem } from "@douban-bridge/contracts/stremio";
 import axios from "axios";
 import { HTTPException } from "hono/http-exception";
 import { api } from "@/libs/api";
-import { getLatestYearlyRanking, isYearlyRankingId } from "@/libs/collections";
+import { isYearlyRankingId } from "@/libs/collections";
 import type { Config } from "@/libs/config";
 import { ImageUrlGenerator } from "@/libs/images";
 
@@ -25,7 +25,7 @@ function mapSourceError(error: unknown): never {
 export async function getCatalogPage(query: CatalogQuery, images: ImageContext): Promise<StremioCatalogItem[]> {
   let collectionId = query.collectionId;
   if (isYearlyRankingId(collectionId)) {
-    const latest = getLatestYearlyRanking(collectionId);
+    const latest = await api.doubanAPI.getLatestYearlyRanking(collectionId);
     if (!latest) {
       throw new HTTPException(404);
     }

@@ -6,11 +6,13 @@ import {
   TV_GENRE_CONFIGS,
   TV_YEARLY_RANKING_ID,
   YEARLY_RANKINGS,
+  type YearlyRankingId,
 } from "@douban-bridge/contracts/collections";
 import { loadCatalog, loadRecommend, loadSearch as searchFromCloud } from "./cloud";
 import {
   fetchSelectedCollectionOptions,
   fetchSubCollectionOptions,
+  fetchYearlyRankingOptions,
   resolveSelectedCollectionId,
   resolveSubCollectionId,
 } from "./dynamic-options";
@@ -95,6 +97,9 @@ loadSelectedCatalog = async (params) => {
   if (!collectionId) return [];
   return loadCatalog(catalogQuerySchema.parse({ collectionId, skip }), (params.sk ?? "").trim(), params.userId ?? "");
 };
+
+loadMovieYearlyRankings = () => fetchYearlyRankingOptions(MOVIE_YEARLY_RANKING_ID);
+loadTvYearlyRankings = () => fetchYearlyRankingOptions(TV_YEARLY_RANKING_ID);
 
 loadSubCollections = async (params) => fetchSubCollectionOptions(params.collectionId);
 
@@ -291,7 +296,12 @@ function genreModule(id: string, title: string, configs: { id: string; name: str
   };
 }
 
-function yearlyModule(id: string, title: string, rankingId: keyof typeof YEARLY_RANKINGS): WidgetModule {
+function yearlyModule(
+  id: string,
+  title: string,
+  rankingId: YearlyRankingId,
+  optionsLoader: "loadMovieYearlyRankings" | "loadTvYearlyRankings",
+): WidgetModule {
   const rankings = YEARLY_RANKINGS[rankingId];
   return {
     id,
@@ -304,6 +314,9 @@ function yearlyModule(id: string, title: string, rankingId: keyof typeof YEARLY_
         type: "enumeration",
         value: rankingId,
         enumOptions: [{ title: "最新年度", value: rankingId }, ...enumOptions(rankings)],
+        dynamicOptions: {
+          functionName: optionsLoader,
+        },
       },
       SUB_COLLECTION_PARAM,
       PAGE,
@@ -338,8 +351,8 @@ WidgetMetadata = {
     })),
     genreModule("movie_genre", "电影类型榜", MOVIE_GENRE_CONFIGS),
     genreModule("tv_genre", "剧集类型榜", TV_GENRE_CONFIGS),
-    yearlyModule("movie_yearly", "豆瓣年度评分最高电影", MOVIE_YEARLY_RANKING_ID),
-    yearlyModule("tv_yearly", "豆瓣年度评分最高剧集", TV_YEARLY_RANKING_ID),
+    yearlyModule("movie_yearly", "豆瓣年度评分最高电影", MOVIE_YEARLY_RANKING_ID, "loadMovieYearlyRankings"),
+    yearlyModule("tv_yearly", "豆瓣年度评分最高剧集", TV_YEARLY_RANKING_ID, "loadTvYearlyRankings"),
     {
       id: "selected_collections",
       title: "豆瓣精选榜单",

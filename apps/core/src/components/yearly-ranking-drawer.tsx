@@ -25,17 +25,25 @@ export interface YearlyRankingDrawerProps {
   yearlyRankingId: keyof typeof YEARLY_RANKINGS;
   /** 显示名称 */
   title: string;
+  /** 动态拉取的年度列表，缺省时回退到静态兜底 */
+  items?: YearlyRankingItem[];
   /** 当前选中的 catalogIds */
   catalogIds: string[];
   /** 切换选中状态的回调 */
   onToggle: (id: string, checked: boolean) => void;
 }
 
-export const YearlyRankingDrawer: FC<YearlyRankingDrawerProps> = ({ yearlyRankingId, title, catalogIds, onToggle }) => {
+export const YearlyRankingDrawer: FC<YearlyRankingDrawerProps> = ({
+  yearlyRankingId,
+  title,
+  items,
+  catalogIds,
+  onToggle,
+}) => {
   const [open, setOpen] = useState(false);
 
   const isDynamicEnabled = catalogIds.includes(yearlyRankingId);
-  const yearlyItems = YEARLY_RANKINGS[yearlyRankingId] ?? [];
+  const yearlyItems = items ?? YEARLY_RANKINGS[yearlyRankingId] ?? [];
 
   // 计算选中的年份数量（不包括动态榜单本身）
   const selectedYearCount = yearlyItems.filter((item) => catalogIds.includes(item.id)).length;

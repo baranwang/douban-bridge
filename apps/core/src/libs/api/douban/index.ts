@@ -1,6 +1,13 @@
 import axios from "axios";
 import { load as cheerioLoad } from "cheerio";
 import { z } from "zod/v4";
+import {
+  getLatestYearlyRanking,
+  mergeYearlyRankingsFromTabs,
+  YEARLY_RANKINGS,
+  type YearlyRankingId,
+  type YearlyRankingItem,
+} from "../../collections";
 import { SECONDS_PER_DAY, SECONDS_PER_HOUR, SECONDS_PER_WEEK } from "../../constants";
 import { BaseAPI, CacheType } from "../base";
 import {
@@ -60,10 +67,29 @@ export class DoubanAPI extends BaseAPI {
       },
       cache: {
         key: `subject_collection_info:${collectionId}`,
-        ttl: SECONDS_PER_WEEK,
+        ttl: SECONDS_PER_DAY,
       },
     });
     return doubanSubjectCollectionInfoSchema.parse(resp);
+  }
+
+  async getYearlyRankings(rankingId: YearlyRankingId): Promise<YearlyRankingItem[]> {
+    const fallback = [...YEARLY_RANKINGS[rankingId]];
+    const seedId = fallback[0]?.id;
+    if (!seedId || !this.apiKey) {
+      return fallback;
+    }
+    try {
+      const info = await this.getSubjectCollection(seedId);
+      return mergeYearlyRankingsFromTabs(rankingId, info.category_tabs);
+    } catch {
+      return fallback;
+    }
+  }
+
+  async getLatestYearlyRanking(rankingId: YearlyRankingId): Promise<YearlyRankingItem | undefined> {
+    const items = await this.getYearlyRankings(rankingId);
+    return items[0] ?? getLatestYearlyRanking(rankingId);
   }
 
   async getSubjectCollectionCategory(collectionId: string) {

@@ -12,6 +12,8 @@ const widgetGlobals = [
   "loadMovieRecommendCatalog",
   "loadTvRecommendCatalog",
   "loadSearch",
+  "loadMovieYearlyRankings",
+  "loadTvYearlyRankings",
   "loadSubCollections",
   "loadSelectedCollections",
   "loadTvRecommendSubGenres",

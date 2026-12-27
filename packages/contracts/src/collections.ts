@@ -22,6 +22,11 @@ export type YearlyRankingItem = IdName & { year: number };
 export const MOVIE_YEARLY_RANKING_ID = "__movie_yearly_ranking__";
 export const TV_YEARLY_RANKING_ID = "__tv_yearly_ranking__";
 
+const YEARLY_RANKING_NAME_TEMPLATES = {
+  [MOVIE_YEARLY_RANKING_ID]: (year: number) => `豆瓣 ${year} 评分最高电影`,
+  [TV_YEARLY_RANKING_ID]: (year: number) => `豆瓣 ${year} 评分最高剧集`,
+} as const;
+
 const createYearlyRanking = (
   items: { id: string; year: number }[],
   nameTemplate: (year: number) => string,
@@ -29,6 +34,7 @@ const createYearlyRanking = (
 
 const MOVIE_YEARLY_RANKING = createYearlyRanking(
   [
+    { id: "ECIFGECAA", year: 2026 },
     { id: "ECE472UNY", year: 2025 },
     { id: "ECBE7RX5A", year: 2024 },
     { id: "ECQ46F7XI", year: 2023 },
@@ -42,11 +48,12 @@ const MOVIE_YEARLY_RANKING = createYearlyRanking(
     { id: "2015_movie_3", year: 2015 },
     { id: "2014_movie_2", year: 2014 },
   ],
-  (year) => `豆瓣 ${year} 评分最高电影`,
+  YEARLY_RANKING_NAME_TEMPLATES[MOVIE_YEARLY_RANKING_ID],
 );
 
 const TV_YEARLY_RANKING = createYearlyRanking(
   [
+    { id: "ECMZGGH7A", year: 2026 },
     { id: "EC2FACYKQ", year: 2025 },
     { id: "ECYA7RAZQ", year: 2024 },
     { id: "ECTE6EOZA", year: 2023 },
@@ -60,13 +67,90 @@ const TV_YEARLY_RANKING = createYearlyRanking(
     { id: "2015_tv_6", year: 2015 },
     { id: "2014_tv_14", year: 2014 },
   ],
-  (year) => `豆瓣 ${year} 评分最高剧集`,
+  YEARLY_RANKING_NAME_TEMPLATES[TV_YEARLY_RANKING_ID],
 );
 
 export const YEARLY_RANKINGS = {
   [MOVIE_YEARLY_RANKING_ID]: MOVIE_YEARLY_RANKING,
   [TV_YEARLY_RANKING_ID]: TV_YEARLY_RANKING,
 } as const satisfies Record<string, YearlyRankingItem[]>;
+
+export type YearlyRankingId = keyof typeof YEARLY_RANKINGS;
+
+export type YearlyRankingTabInput = {
+  category?: string | null;
+  items?: ReadonlyArray<{
+    id?: string | null;
+    name?: string | null;
+    current?: boolean;
+  }> | null;
+};
+
+const YEAR_CATEGORY_PATTERN = /^\s*((?:19|20)\d{2})(?!\d)/;
+const COLLECTION_ID_PATTERN = /^[a-zA-Z0-9_-]+$/;
+
+export const formatYearlyRankingName = (rankingId: YearlyRankingId, year: number): string =>
+  YEARLY_RANKING_NAME_TEMPLATES[rankingId](year);
+
+export const parseYearlyRankingsFromTabs = (
+  rankingId: YearlyRankingId,
+  tabs: ReadonlyArray<YearlyRankingTabInput | null | undefined> | null | undefined,
+): YearlyRankingItem[] => {
+  if (!tabs?.length) return [];
+
+  const byYear = new Map<number, YearlyRankingItem>();
+  for (const tab of tabs) {
+    const match = typeof tab?.category === "string" ? YEAR_CATEGORY_PATTERN.exec(tab.category) : null;
+    if (!match) continue;
+    const year = Number(match[1]);
+    if (!Number.isSafeInteger(year) || byYear.has(year)) continue;
+
+    const primaryId = tab?.items?.map((item) => item.id?.trim() ?? "").find((id) => COLLECTION_ID_PATTERN.test(id));
+    if (!primaryId) continue;
+
+    byYear.set(year, {
+      id: primaryId,
+      year,
+      name: formatYearlyRankingName(rankingId, year),
+    });
+  }
+
+  return sortAndDedupeYearlyRankings(byYear.values());
+};
+
+const sortAndDedupeYearlyRankings = (items: Iterable<YearlyRankingItem>): YearlyRankingItem[] => {
+  const sorted = [...items].sort((a, b) => b.year - a.year);
+  const seenIds = new Set<string>();
+  const result: YearlyRankingItem[] = [];
+  for (const item of sorted) {
+    if (seenIds.has(item.id)) continue;
+    seenIds.add(item.id);
+    result.push(item);
+  }
+  return result;
+};
+
+export const mergeYearlyRankings = (
+  rankingId: YearlyRankingId,
+  dynamicItems: ReadonlyArray<YearlyRankingItem> | null | undefined,
+): YearlyRankingItem[] => {
+  const byYear = new Map<number, YearlyRankingItem>(YEARLY_RANKINGS[rankingId].map((item) => [item.year, item]));
+  for (const item of dynamicItems ?? []) {
+    const id = item.id.trim();
+    if (!Number.isSafeInteger(item.year) || !COLLECTION_ID_PATTERN.test(id)) continue;
+    byYear.set(item.year, {
+      id,
+      year: item.year,
+      name: item.name.trim() || formatYearlyRankingName(rankingId, item.year),
+    });
+  }
+  return sortAndDedupeYearlyRankings(byYear.values());
+};
+
+export const mergeYearlyRankingsFromTabs = (
+  rankingId: YearlyRankingId,
+  tabs: ReadonlyArray<YearlyRankingTabInput | null | undefined> | null | undefined,
+): YearlyRankingItem[] => mergeYearlyRankings(rankingId, parseYearlyRankingsFromTabs(rankingId, tabs));
 
 /** 所有年度榜单项的配置（展平后的 CollectionConfig 格式） */
 export const YEARLY_RANKING_CONFIGS: CollectionConfig[] = [

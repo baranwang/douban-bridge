@@ -5,7 +5,14 @@ import { Heart } from "lucide-react";
 import { Script } from "vite-ssr-components/react";
 import { Configure, type ConfigureProps } from "@/components/configure";
 import { Github } from "@/components/github-icon";
-import { DEFAULT_COLLECTION_IDS } from "@/libs/collections";
+import { api } from "@/libs/api";
+import {
+  DEFAULT_COLLECTION_IDS,
+  MOVIE_YEARLY_RANKING_ID,
+  TV_YEARLY_RANKING_ID,
+  type YearlyRankingId,
+  type YearlyRankingItem,
+} from "@/libs/collections";
 import { configSchema, decodeConfig, encodeConfig, getConfig, isUserId, saveUserConfig } from "@/libs/config";
 import { getStremioOrigin, isStremioWebRequest, toStremioWebUrl } from "@/libs/public-origins";
 import { toPublicUser } from "@/libs/public-user";
@@ -86,10 +93,20 @@ configureRoute.get("/", async (c) => {
       : rawConfig.imageProviders.map((provider) => ({ ...provider, extra: {} })),
   };
 
+  const [movieYearlyRankings, tvYearlyRankings] = await Promise.all([
+    api.doubanAPI.getYearlyRankings(MOVIE_YEARLY_RANKING_ID),
+    api.doubanAPI.getYearlyRankings(TV_YEARLY_RANKING_ID),
+  ]);
+  const yearlyRankings: Record<YearlyRankingId, YearlyRankingItem[]> = {
+    [MOVIE_YEARLY_RANKING_ID]: movieYearlyRankings,
+    [TV_YEARLY_RANKING_ID]: tvYearlyRankings,
+  };
+
   const configureProps: ConfigureProps = {
     config,
     manifestUrl,
     user: user ? toPublicUser(user) : undefined,
+    yearlyRankings,
   };
 
   return c.render(
