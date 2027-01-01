@@ -308,11 +308,11 @@ importers:
         specifier: workspace:*
         version: link:../../packages/contracts
       '@rexnow/libs':
-        specifier: ^3.2.1
-        version: 3.2.1
+        specifier: ^3.4.0
+        version: 3.4.0
       '@rexnow/rslib-plugin':
-        specifier: ^3.2.1
-        version: 3.2.1
+        specifier: ^3.4.0
+        version: 3.4.0
       '@rslib/core':
         specifier: ^1.0.7
         version: 1.0.7(typescript@7.0.2)
@@ -1825,11 +1825,11 @@ packages:
   '@rexnow/libs-fetch@0.0.1':
     resolution: {integrity: sha512-R7LgOeLyB1JC3WyJCd5WzkYbszERn4xNSn6tzHPQkju5s5UfUK1IJWVJSGUyVgGm4VtzFWMeE9tEDIPz6amkFQ==}
 
-  '@rexnow/libs@3.2.1':
-    resolution: {integrity: sha512-wXbaM7VDAiBxtTs34awsY1IaB6lEM2S+BYZiXKgrveL3imNIsHrAGmR8+FYf2VFKfQIFzz1Uw/962V/ohGAV3A==}
+  '@rexnow/libs@3.4.0':
+    resolution: {integrity: sha512-/n0OuHJ0KouainUylnPISUPK2fn/xCS9D8xt0Q+JMb5zyJBmsRcJszM7fmncRBzLjSEGsU8EIG1MlVfYYkeYPA==}
 
-  '@rexnow/rslib-plugin@3.2.1':
-    resolution: {integrity: sha512-M9i3VGBZ5txgXFfeCrBTQexO7l9YSpxcZh/CDtfvCx/xPGHVDK79O2OlXQ4xiAG7bPcGL/JL4BmrnEUHvcXcVg==}
+  '@rexnow/rslib-plugin@3.4.0':
+    resolution: {integrity: sha512-JyBifyHlCkjmS3SntYtQWX8MBPrXviSDv9WuYtr1bmJfwizUn1LhX27obXinCXgQmF1vQm5uyv0py9m8apOfaw==}
 
   '@rolldown/binding-android-arm-eabi@1.2.8':
     resolution: {integrity: sha512-tN5aztYkKCte4i5SIrrz5yK/HMjEuCqCSCJa418jOV8tZ1cBY3YF2otxB1ktPxzsLA1BeTqwapK0bfjxNvHJVw==}
@@ -4037,6 +4037,7 @@ packages:
 
   tw-animate-css@1.4.0:
     resolution: {integrity: sha512-7bziOlRqH0hJx80h/3mbicLW7o8qLsH5+RaLR2t+OHM3D0JlWGODQKQ4cxbK7WlvmUxpcj6Kgu6EKqjrGFe3QQ==}
+    deprecated: Versions prior to 1.5.0 are no longer maintained. Please update to version 1.5.0+
 
   type-is@2.0.1:
     resolution: {integrity: sha512-OZs6gsjF4vMp32qrCbiVSkrFmXtG/AZhY3t0iAMrMBiAZyV9oALtXO8hsrHbMXF9x6L3grlFuwW2oAz7cav+Gw==}
@@ -5458,11 +5459,11 @@ snapshots:
       querystringify: 2.2.0
       zod: 4.6.5
 
-  '@rexnow/libs@3.2.1':
+  '@rexnow/libs@3.4.0':
     dependencies:
       cheerio: 1.2.0
 
-  '@rexnow/rslib-plugin@3.2.1':
+  '@rexnow/rslib-plugin@3.4.0':
     dependencies:
       '@hono/node-server': 2.1.1(hono@4.13.7)
       es-toolkit: 1.52.0

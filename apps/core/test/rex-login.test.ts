@@ -1,0 +1,237 @@
+import assert from "node:assert/strict";
+import { createHmac } from "node:crypto";
+import test, { describe, mock } from "node:test";
+import { FRODO_KEY, FRODO_SECRET, FRODO_USER_AGENT, rfc3986Encode } from "@douban-bridge/contracts/frodo";
+import { app } from "../src/app";
+import { parseRexKvCallback } from "../src/libs/rex-callback";
+import { DOUBAN_LOGIN_SESSION_KEY } from "../src/routes/rex-login";
+import { withTestContext } from "./context";
+
+const ORIGIN = "https://douban-bridge.baran.wang";
+const CALLBACK = "rex://module-kv?id=douban.bridge";
+
+describe("rex douban login", { concurrency: false }, () => {
+  test("parseRexKvCallback allows only Rex KV callback addresses", () => {
+    assert.ok(parseRexKvCallback("rex://module-kv?id=douban.bridge"));
+    assert.ok(parseRexKvCallback("rexnow://widget-kv?id=douban.bridge"));
+    assert.ok(parseRexKvCallback("https://rexnow.tv/module-kv?id=douban.bridge"));
+    assert.ok(parseRexKvCallback("http://192.168.1.10:8080/kv?k=abc"));
+    assert.ok(parseRexKvCallback("http://10.0.0.5:9000/kv"));
+    assert.equal(parseRexKvCallback("https://evil.example/module-kv"), null);
+    assert.equal(parseRexKvCallback("http://8.8.8.8:8080/kv"), null);
+    assert.equal(parseRexKvCallback("rex://user:pass@module-kv"), null);
+    assert.equal(parseRexKvCallback("javascript:alert(1)"), null);
+    assert.equal(parseRexKvCallback(""), null);
+  });
+
+  test("GET /rex/login SSR renders login form when callback is valid and fallback prompt otherwise", async () => {
+    await withTestContext(async (env, ctx) => {
+      const withCb = await app.fetch(
+        new Request(`${ORIGIN}/rex/login?callback=${encodeURIComponent(CALLBACK)}`),
+        env,
+        ctx,
+      );
+      assert.equal(withCb.status, 200);
+      assert.equal(withCb.headers.get("Cache-Control"), "private, no-store");
+      assert.equal(withCb.headers.get("X-Robots-Tag"), "noindex");
+      const htmlWithCb = await withCb.text();
+      assert.match(htmlWithCb, /验证码登录/);
+      assert.match(htmlWithCb, /密码登录/);
+      assert.match(htmlWithCb, /"hasCallback":true/);
+
+      const withoutCb = await app.fetch(new Request(`${ORIGIN}/rex/login`), env, ctx);
+      assert.equal(withoutCb.status, 200);
+      const htmlWithoutCb = await withoutCb.text();
+      assert.match(htmlWithoutCb, /请在 Rex 的豆瓣插件设置里点「登录豆瓣」打开这个页面/);
+      assert.match(htmlWithoutCb, /"hasCallback":false/);
+    });
+  });
+
+  test("POST /rex/login/api/password signs Frodo auth request and redirects session to Rex callback", async () => {
+    await withTestContext(async (env, ctx) => {
+      try {
+        const calls: Array<{ url: string; headers: Headers; form: URLSearchParams }> = [];
+        mock.method(globalThis, "fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+          const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+          calls.push({
+            url,
+            headers: new Headers(init?.headers),
+            form: new URLSearchParams(String(init?.body ?? "")),
+          });
+          return Response.json({
+            access_token: "at_pwd",
+            refresh_token: "rt_pwd",
+            expires_in: 1798646739,
+            douban_user_id: 149027265,
+            douban_user_name: "Baran",
+          });
+        });
+
+        const res = await app.fetch(
+          new Request(`${ORIGIN}/rex/login/api/password`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ username: "u@example.com", password: "secret", callback: CALLBACK }),
+          }),
+          env,
+          ctx,
+        );
+        assert.equal(res.status, 200);
+        const data = (await res.json()) as { status: string; redirect: string };
+        assert.equal(data.status, "success");
+
+        const stored = JSON.parse(new URL(data.redirect).searchParams.get(DOUBAN_LOGIN_SESSION_KEY) ?? "{}");
+        assert.equal(stored.accessToken, "at_pwd");
+        assert.equal(stored.refreshToken, "rt_pwd");
+        assert.equal(stored.expiresAt, 1798646739000);
+        assert.equal(stored.userId, "149027265");
+        assert.equal(stored.userName, "Baran");
+        assert.match(stored.udid, /^[0-9a-f]{32}$/);
+
+        const call = calls[0];
+        assert.equal(call.url, "https://frodo.douban.com/service/auth2/token");
+        assert.equal(call.headers.get("user-agent"), FRODO_USER_AGENT);
+        assert.equal(call.form.get("apikey"), FRODO_KEY);
+        assert.equal(call.form.get("client_id"), FRODO_KEY);
+        assert.equal(call.form.get("client_secret"), FRODO_SECRET);
+        const ts = call.form.get("_ts") ?? "";
+        const expectedSig = createHmac("sha1", FRODO_SECRET)
+          .update(`POST&${rfc3986Encode("/service/auth2/token")}&${ts}`)
+          .digest("base64");
+        assert.equal(call.form.get("_sig"), expectedSig);
+      } finally {
+        mock.restoreAll();
+      }
+    });
+  });
+
+  test("POST /rex/login/api/password maps code 120 and code 1007 errors and rejects evil callback", async () => {
+    await withTestContext(async (env, ctx) => {
+      try {
+        const badCb = await app.fetch(
+          new Request(`${ORIGIN}/rex/login/api/password`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              username: "u@example.com",
+              password: "secret",
+              callback: "https://evil.example/module-kv",
+            }),
+          }),
+          env,
+          ctx,
+        );
+        assert.equal(badCb.status, 400);
+
+        mock.method(globalThis, "fetch", async () =>
+          Response.json({ code: 120, msg: "username_password_mismatch" }, { status: 400 }),
+        );
+        const mismatch = await app.fetch(
+          new Request(`${ORIGIN}/rex/login/api/password`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ username: "u@example.com", password: "wrong", callback: CALLBACK }),
+          }),
+          env,
+          ctx,
+        );
+        assert.equal(mismatch.status, 400);
+        assert.deepEqual(await mismatch.json(), { error: "账号或密码错误", code: 120 });
+
+        mock.restoreAll();
+        mock.method(globalThis, "fetch", async () =>
+          Response.json({ code: 1007, msg: "need_captcha" }, { status: 400 }),
+        );
+        const captcha = await app.fetch(
+          new Request(`${ORIGIN}/rex/login/api/password`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ username: "u@example.com", password: "pw", callback: CALLBACK }),
+          }),
+          env,
+          ctx,
+        );
+        assert.equal(captcha.status, 400);
+        assert.equal(((await captcha.json()) as { code: number }).code, 1007);
+      } finally {
+        mock.restoreAll();
+      }
+    });
+  });
+
+  test("phone code login completes registration when vtoken is returned", async () => {
+    await withTestContext(async (env, ctx) => {
+      try {
+        const calls: Array<{ url: string; form: URLSearchParams }> = [];
+        const responses = [
+          { status: 200, body: { status: "success" } },
+          { status: 200, body: { vtoken: "vtok_new_user", number: "13800138000" } },
+          {
+            status: 200,
+            body: {
+              access_token: "at_sms",
+              refresh_token: "rt_sms",
+              expires_in: 7776000,
+              account_info: { id: "987654", name: "新用户" },
+            },
+          },
+        ];
+        let idx = 0;
+        mock.method(globalThis, "fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+          const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+          calls.push({ url, form: new URLSearchParams(String(init?.body ?? "")) });
+          const next = responses[Math.min(idx++, responses.length - 1)];
+          return Response.json(next.body, { status: next.status });
+        });
+
+        const sendRes = await app.fetch(
+          new Request(`${ORIGIN}/rex/login/api/phone/code`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ number: "13800138000", areaCode: "+86" }),
+          }),
+          env,
+          ctx,
+        );
+        assert.equal(sendRes.status, 200);
+        const sendData = (await sendRes.json()) as { status: string; udid: string };
+        assert.equal(sendData.status, "sent");
+
+        const verifyRes = await app.fetch(
+          new Request(`${ORIGIN}/rex/login/api/phone/verify`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              number: "13800138000",
+              areaCode: "+86",
+              code: "1234",
+              udid: sendData.udid,
+              callback: CALLBACK,
+            }),
+          }),
+          env,
+          ctx,
+        );
+        assert.equal(verifyRes.status, 200);
+        const verifyData = (await verifyRes.json()) as { status: string; redirect: string };
+        const stored = JSON.parse(new URL(verifyData.redirect).searchParams.get(DOUBAN_LOGIN_SESSION_KEY) ?? "{}");
+        assert.equal(stored.accessToken, "at_sms");
+        assert.equal(stored.userId, "987654");
+        assert.equal(stored.userName, "新用户");
+        assert.equal(stored.udid, sendData.udid);
+
+        assert.deepEqual(
+          calls.map((c) => c.url),
+          [
+            "https://accounts.douban.com/j/app/login/request_phone_code",
+            "https://accounts.douban.com/j/app/login/verify_phone_code",
+            "https://accounts.douban.com/j/app/register/complete",
+          ],
+        );
+        assert.equal(calls[2]?.form.get("vtoken"), "vtok_new_user");
+      } finally {
+        mock.restoreAll();
+      }
+    });
+  });
+});

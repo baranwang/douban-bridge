@@ -2,7 +2,7 @@ import axios, { type AxiosInstance, type AxiosRequestConfig, type CreateAxiosDef
 import { getDrizzle } from "@/db";
 import { getContext } from "../middleware";
 
-const redactUrl = (url: string) => url.replace(/([?&]api_?key=)[^&]*/gi, "$1[REDACTED]");
+const redactUrl = (url: string) => url.replace(/([?&](?:api_?key|_sig)=)[^&]*/gi, "$1[REDACTED]");
 
 const MAX_ERROR_BODY_LENGTH = 200;
 

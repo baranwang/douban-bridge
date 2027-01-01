@@ -1,3 +1,14 @@
+import {
+  buildFrodoSignedParams,
+  encodeFormBody,
+  FRODO_API_BASE,
+  FRODO_APP_VERSION,
+  FRODO_KEY,
+  FRODO_SECRET,
+  FRODO_USER_AGENT,
+  generateFrodoDeviceId,
+  isFrodoSignHost,
+} from "@douban-bridge/contracts/frodo";
 import axios from "axios";
 import { load as cheerioLoad } from "cheerio";
 import { z } from "zod/v4";
@@ -24,30 +35,88 @@ export class DoubanAPI extends BaseAPI {
   static PAGE_SIZE = 20;
 
   static BASE_HEADERS = {
-    Referer: "https://servicewechat.com/wx2f9b06c1de1ccfca/99/page-frame.html",
-    "User-Agent":
-      "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/132.0.0.0 Safari/537.36 MicroMessenger/7.0.20.1781(0x6700143B) NetType/WIFI MiniProgramEnv/Mac MacWechat/WMPF MacWechat/3.8.7(0x13080712) UnifiedPCMacWechat(0xf264101d) XWEB/16390",
+    Accept: "application/json",
+    "User-Agent": FRODO_USER_AGENT,
   };
+
+  private readonly udid = generateFrodoDeviceId();
 
   constructor() {
     super({
-      baseURL: "https://frodo.douban.com/api/v2",
+      baseURL: FRODO_API_BASE,
       headers: {
         ...DoubanAPI.BASE_HEADERS,
       },
     });
     this.axios.interceptors.request.use(async (config) => {
       const finalUri = axios.getUri(config);
-      if (finalUri.startsWith("https://frodo.douban.com/")) {
-        config.params ||= {};
-        config.params.apiKey = this.apiKey;
+      let parsed: URL;
+      try {
+        parsed = new URL(finalUri);
+      } catch {
+        return config;
+      }
+      if (!isFrodoSignHost(parsed.hostname)) {
+        return config;
+      }
+      const method = (config.method ?? "GET").toUpperCase();
+      const authHeader =
+        typeof config.headers?.Authorization === "string"
+          ? config.headers.Authorization
+          : typeof config.headers?.authorization === "string"
+            ? config.headers.authorization
+            : undefined;
+      const accessToken = authHeader?.replace(/^Bearer\s+/i, "").trim() || undefined;
+      const apiKey = this.apiKey;
+      const secret = this.apiSecret;
+
+      if (method === "POST") {
+        const existingBody =
+          config.data && typeof config.data === "object" && !(config.data instanceof URLSearchParams)
+            ? (config.data as Record<string, string | number | boolean | undefined>)
+            : {};
+        const signed = buildFrodoSignedParams({
+          method,
+          path: parsed.pathname,
+          params: existingBody,
+          accessToken,
+          udid: this.udid,
+          apiKey,
+          secret,
+          version: FRODO_APP_VERSION,
+        });
+        config.data = encodeFormBody(signed);
+        config.headers.set("Content-Type", "application/x-www-form-urlencoded");
+      } else {
+        const existingParams =
+          config.params && typeof config.params === "object"
+            ? (config.params as Record<string, string | number | boolean | undefined>)
+            : {};
+        config.params = buildFrodoSignedParams({
+          method,
+          path: parsed.pathname,
+          params: existingParams,
+          accessToken,
+          udid: this.udid,
+          apiKey,
+          secret,
+          version: FRODO_APP_VERSION,
+        });
       }
       return config;
     });
   }
 
   private get apiKey() {
-    return this.context.env.DOUBAN_API_KEY || process.env.DOUBAN_API_KEY;
+    try {
+      return this.context.env.DOUBAN_API_KEY || process.env.DOUBAN_API_KEY || FRODO_KEY;
+    } catch {
+      return process.env.DOUBAN_API_KEY || FRODO_KEY;
+    }
+  }
+
+  private get apiSecret() {
+    return FRODO_SECRET;
   }
 
   async search(query: string) {
@@ -181,9 +250,7 @@ export class DoubanAPI extends BaseAPI {
     const resp = await this.request<{ id: string }>({
       url: `https://api.douban.com/v2/movie/imdb/${imdbId}`,
       method: "POST",
-      data: {
-        apikey: this.apiKey,
-      },
+      data: {},
       cache: {
         key: `douban_id_by_imdb_id:${imdbId}`,
         ttl: SECONDS_PER_DAY,

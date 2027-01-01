@@ -11,9 +11,14 @@ import {
   type YearlyRankingItem,
   type YearlyRankingTabInput,
 } from "@douban-bridge/contracts/collections";
-import { fetchDoubanModules, fetchSubjectCollectionInfo } from "./frodo";
+import { getLoginSession } from "./auth";
+import type { MyDoulistTarget } from "./cloud";
+import { type DoubanDoulistKind, fetchDoubanModules, fetchSubjectCollectionInfo, fetchUserDoulists } from "./frodo";
 
 const CACHE_TTL_MS = 24 * 60 * 60 * 1000;
+const MY_DOULIST_CACHE_TTL_MS = 5 * 60 * 1000;
+const MAX_DOULIST_PAGES = 3;
+const DOULIST_PAGE_SIZE = 50;
 const SUB_COLLECTION_STORAGE_PREFIX = "douban.bridge.sub_collections:";
 const SELECTED_COLLECTION_STORAGE_PREFIX = "douban.bridge.selected_collections:";
 const YEARLY_RANKING_STORAGE_PREFIX = "douban.bridge.yearly_rankings:";
@@ -31,6 +36,7 @@ type CacheEntry<T> = {
 const subCollectionCache = new Map<string, CacheEntry<WidgetModuleParamOption[]>>();
 const selectedCollectionCache = new Map<"movie" | "tv", CacheEntry<WidgetModuleParamOption[]>>();
 const yearlyRankingCache = new Map<YearlyRankingId, CacheEntry<YearlyRankingItem[]>>();
+const myDoulistCache = new Map<string, CacheEntry<WidgetModuleParamOption[]>>();
 
 function isValidOption(item: unknown): item is WidgetModuleParamOption {
   return (
@@ -77,8 +83,8 @@ function readMemoryCache<K, T>(cache: Map<K, CacheEntry<T>>, key: K): T | undefi
   return entry.value;
 }
 
-function writeMemoryCache<K, T>(cache: Map<K, CacheEntry<T>>, key: K, value: T) {
-  cache.set(key, { expiresAt: Date.now() + CACHE_TTL_MS, value });
+function writeMemoryCache<K, T>(cache: Map<K, CacheEntry<T>>, key: K, value: T, ttlMs = CACHE_TTL_MS) {
+  cache.set(key, { expiresAt: Date.now() + ttlMs, value });
 }
 
 async function readStorageCache(key: string): Promise<WidgetModuleParamOption[] | undefined> {
@@ -214,6 +220,11 @@ export function clearDynamicOptionsCache() {
   subCollectionCache.clear();
   selectedCollectionCache.clear();
   yearlyRankingCache.clear();
+  myDoulistCache.clear();
+}
+
+export function clearMyDoulistsCache() {
+  myDoulistCache.clear();
 }
 
 export function getCachedYearlyRankings(rankingId: YearlyRankingId): YearlyRankingItem[] | undefined {
@@ -374,4 +385,68 @@ export async function resolveSelectedCollectionId(type: "movie" | "tv", collecti
   }
   const options = cached ?? (await fetchSelectedCollectionOptions(type));
   return options[0]?.value ?? null;
+}
+
+export function parseMyDoulistOptionValue(value: string): MyDoulistTarget | null {
+  const trimmed = String(value ?? "").trim();
+  if (!trimmed) return null;
+  if (trimmed.startsWith("collection:")) {
+    const id = trimmed.slice("collection:".length).trim();
+    return id ? { kind: "collection", id } : null;
+  }
+  if (trimmed.startsWith("doulist:")) {
+    const id = trimmed.slice("doulist:".length).trim();
+    return id ? { kind: "doulist", id } : null;
+  }
+  return { kind: "doulist", id: trimmed };
+}
+
+export async function fetchMyDoulistOptions(kind: DoubanDoulistKind): Promise<WidgetModuleParamOption[]> {
+  const session = await getLoginSession();
+  if (!session) return [];
+
+  const cacheKey = `${session.userId}:${kind}`;
+  const memHit = readMemoryCache(myDoulistCache, cacheKey);
+  if (memHit) return memHit;
+
+  try {
+    const all: Array<{ id: string; kind: "doulist" | "collection"; title: string; category?: string }> = [];
+    for (let page = 0; page < MAX_DOULIST_PAGES; page += 1) {
+      const skip = page * DOULIST_PAGE_SIZE;
+      const resp = await fetchUserDoulists(kind, skip, DOULIST_PAGE_SIZE);
+      all.push(...resp.doulists);
+      if (resp.doulists.length < DOULIST_PAGE_SIZE || all.length >= resp.total) {
+        break;
+      }
+    }
+
+    const videoPreferred = all.filter((item) => item.category !== "book" && item.category !== "music");
+    const chosen = videoPreferred.length > 0 ? videoPreferred : all;
+    const options = dedupeOptions(chosen.map((item) => ({ title: item.title, value: `${item.kind}:${item.id}` })));
+    writeMemoryCache(myDoulistCache, cacheKey, options, MY_DOULIST_CACHE_TTL_MS);
+    return options;
+  } catch {
+    return [];
+  }
+}
+
+export async function resolveMyDoulistTarget(
+  kind: DoubanDoulistKind,
+  doulistId?: string,
+): Promise<MyDoulistTarget | null> {
+  const session = await getLoginSession();
+  if (!session) return null;
+
+  const trimmed = String(doulistId ?? "").trim();
+  const cacheKey = `${session.userId}:${kind}`;
+  const options = readMemoryCache(myDoulistCache, cacheKey) ?? (await fetchMyDoulistOptions(kind));
+
+  if (trimmed) {
+    if (options.length === 0 || options.some((option) => option.value === trimmed)) {
+      return parseMyDoulistOptionValue(trimmed);
+    }
+    return options[0] ? parseMyDoulistOptionValue(options[0].value) : null;
+  }
+
+  return options[0] ? parseMyDoulistOptionValue(options[0].value) : null;
 }
