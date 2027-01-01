@@ -8,6 +8,8 @@ import {
   fetchSearchItems,
   fetchUserInterests,
   getBasicCatalog,
+  type ItemActionContext,
+  resolveItemActionContext,
   toVideoItem as toBasicVideoItem,
 } from "./basic";
 import type { DoubanInterestStatus } from "./frodo";
@@ -20,7 +22,16 @@ function hostImagePath(url?: string | null) {
   return url?.startsWith(TMDB_ORIGINAL) ? url.slice(TMDB_ORIGINAL.length) : (url ?? undefined);
 }
 
-function toVideoItem(item: BridgeItem, currentStatus?: DoubanInterestStatus): VideoItem {
+function toVideoItem(
+  item: BridgeItem,
+  actionContext: ItemActionContext,
+  currentStatus?: DoubanInterestStatus,
+): VideoItem {
+  const resolvedStatus = currentStatus ?? actionContext.interestMap[String(item.doubanId)];
+  const actions = buildDoubanItemActions(item.doubanId, item.mediaType, {
+    loggedIn: actionContext.loggedIn,
+    currentStatus: resolvedStatus,
+  });
   return {
     id: String(item.tmdbId ?? item.imdbId ?? item.doubanId),
     type: item.tmdbId ? "tmdb" : item.imdbId ? "imdb" : "douban",
@@ -31,7 +42,7 @@ function toVideoItem(item: BridgeItem, currentStatus?: DoubanInterestStatus): Vi
     rating: item.rating === undefined ? undefined : String(item.rating),
     releaseDate: item.year,
     genreTitle: item.genres?.filter(Boolean).join(", ") || undefined,
-    actions: buildDoubanItemActions(item.doubanId, item.mediaType, currentStatus),
+    ...(actions ? { actions } : {}),
   };
 }
 
@@ -53,7 +64,8 @@ export async function loadCatalog(query: CatalogQuery, sk: string, userId = ""):
         schema: catalogResponseSchema,
       });
       if (!response.data) throw new Error("Cloud unavailable");
-      return response.data.items.map((item) => toVideoItem(item));
+      const ctx = await resolveItemActionContext();
+      return response.data.items.map((item) => toVideoItem(item, ctx));
     } catch {
       /* 使用本次调用的基础模式 */
     }
@@ -68,6 +80,7 @@ async function enrichItems(
   currentStatus?: DoubanInterestStatus,
 ): Promise<VideoItem[]> {
   if (sources.length === 0) return [];
+  const ctx = await resolveItemActionContext();
   if (sk) {
     try {
       const response = await rexFetch.post(
@@ -80,15 +93,21 @@ async function enrichItems(
         },
       );
       if (!response.data) throw new Error("Cloud unavailable");
-      const matched = new Map(response.data.items.map((item) => [item.doubanId, toVideoItem(item, currentStatus)]));
+      const sourceStatusById = new Map(sources.map((item) => [item.id, item.interestStatus]));
+      const matched = new Map(
+        response.data.items.map((item) => [
+          item.doubanId,
+          toVideoItem(item, ctx, currentStatus ?? sourceStatusById.get(item.doubanId)),
+        ]),
+      );
       return Promise.all(
-        sources.map(async (item) => matched.get(item.id) ?? (await toBasicVideoItem(item, currentStatus))),
+        sources.map(async (item) => matched.get(item.id) ?? (await toBasicVideoItem(item, currentStatus, ctx))),
       );
     } catch {
       /* 使用本次调用的基础模式 */
     }
   }
-  return Promise.all(sources.map((item) => toBasicVideoItem(item, currentStatus)));
+  return Promise.all(sources.map((item) => toBasicVideoItem(item, currentStatus, ctx)));
 }
 
 export async function loadSearch(query: string, sk: string, userId = ""): Promise<VideoItem[]> {

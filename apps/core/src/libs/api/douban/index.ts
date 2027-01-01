@@ -121,8 +121,8 @@ export class DoubanAPI extends BaseAPI {
 
   async search(query: string) {
     const resp = await this.request({
-      url: "/search/weixin",
-      params: { q: query, start: 0, count: 12 },
+      url: "/search/subjects",
+      params: { q: query, type: "movie", need_types: 0, start: 0, count: 12 },
       cache: { type: CacheType.LOCAL, key: `feedback:douban-search:${encodeURIComponent(query)}`, ttl: 300 },
     });
     return doubanSearchSchema.parse(resp).items;

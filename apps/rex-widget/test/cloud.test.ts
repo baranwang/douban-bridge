@@ -537,7 +537,9 @@ describe("cloud mode, fallback, and metadata", () => {
   test("cloud search matches Douban ids through POST /v1/items", async () => {
     const posts: Array<{ url: string; body: unknown; headers?: Record<string, string> }> = [];
     rs.spyOn(Widget.http, "get").mockImplementation(async (url) => {
-      expect(url).toContain("frodo.douban.com/api/v2/search/weixin");
+      expect(url).toContain("frodo.douban.com/api/v2/search/subjects");
+      expect(url).toContain("type=movie");
+      expect(url).toContain("need_types=0");
       return { statusCode: 200, data: SEARCH_SOURCE, headers: {} } as never;
     });
     rs.spyOn(Widget.http, "post").mockImplementation(async (url, body, options) => {

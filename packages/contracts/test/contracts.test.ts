@@ -213,6 +213,25 @@ test("weixin search keeps movie/tv subjects and drops the rest", () => {
     ],
   );
   assert.equal(parsed.items[0]?.cover, "https://img.example/a.jpg");
+
+  const subjectsEnvelope = doubanSearchSchema.parse({
+    banned: false,
+    subjects: {
+      total: 2,
+      items: [
+        { layout: "chart", target_type: "chart", target: { id: "ECT45KVZI", title: "榜单" } },
+        {
+          layout: "subject",
+          target_type: "tv",
+          target: { id: "35588177", title: "漫长的季节", year: "2023", interest: { status: "done" } },
+        },
+      ],
+    },
+  });
+  assert.equal(subjectsEnvelope.total, 2);
+  assert.equal(subjectsEnvelope.items.length, 1);
+  assert.equal(subjectsEnvelope.items[0]?.id, 35588177);
+  assert.equal(subjectsEnvelope.items[0]?.interestStatus, "done");
 });
 
 test("recommend envelope keeps movie/tv subjects and object comments", () => {

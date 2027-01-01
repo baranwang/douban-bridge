@@ -368,17 +368,62 @@ describe("Frodo signed client, login, collections, and doulists", () => {
     expect(await isLoginExpired()).toBe(false);
   });
 
-  test("buildDoubanItemActions builds movie and tv action lists", () => {
-    expect(buildDoubanItemActions(1292052, "movie").map((a) => a.id)).toEqual([
+  test("buildDoubanItemActions hides actions when logged out and only shows unmark when collected", () => {
+    expect(buildDoubanItemActions(1292052, "movie", { loggedIn: false })).toBeUndefined();
+    expect(buildDoubanItemActions(1292052, "movie")).toBeUndefined();
+
+    // Logged in, not collected: no unmark action
+    expect(buildDoubanItemActions(1292052, "movie", { loggedIn: true })?.map((a) => a.id)).toEqual([
       "mark:movie:1292052",
       "done:movie:1292052",
-      "unmark:movie:1292052",
     ]);
-    expect(buildDoubanItemActions(36640248, "tv").map((a) => a.id)).toEqual([
+    expect(buildDoubanItemActions(36640248, "tv", { loggedIn: true })?.map((a) => a.id)).toEqual([
       "mark:tv:36640248",
       "doing:tv:36640248",
       "done:tv:36640248",
-      "unmark:tv:36640248",
     ]);
+
+    // Logged in, already collected: mutually exclusive states + unmark
+    expect(
+      buildDoubanItemActions(1292052, "movie", { loggedIn: true, currentStatus: "mark" })?.map((a) => a.id),
+    ).toEqual(["done:movie:1292052", "unmark:movie:1292052"]);
+    expect(
+      buildDoubanItemActions(1292052, "movie", { loggedIn: true, currentStatus: "done" })?.map((a) => a.id),
+    ).toEqual(["mark:movie:1292052", "unmark:movie:1292052"]);
+    expect(
+      buildDoubanItemActions(36640248, "tv", { loggedIn: true, currentStatus: "doing" })?.map((a) => a.id),
+    ).toEqual(["mark:tv:36640248", "done:tv:36640248", "unmark:tv:36640248"]);
+  });
+
+  test("local interest cache syncs after mark/unmark and reflects in subsequent catalog actions", async () => {
+    await saveLoginSession(SESSION);
+    rs.spyOn(Widget.http, "post").mockResolvedValue({
+      statusCode: 200,
+      headers: {},
+      data: { status: "mark" },
+    } as never);
+    rs.spyOn(Widget.http, "get").mockResolvedValue({
+      statusCode: 200,
+      headers: {},
+      data: {
+        subject_collection_items: [
+          { id: 1292052, type: "movie", title: "肖申克的救赎", year: "1994" },
+          { id: 1291546, type: "movie", title: "霸王别姬", year: "1993", interest: { status: "done" } },
+        ],
+        total: 2,
+      },
+    } as never);
+    rs.spyOn(Widget.tmdb, "get").mockRejectedValue(new Error("skip"));
+
+    // Mark 1292052 as wish -> cached locally
+    await collectDoubanItem({ actionId: "mark:movie:1292052", itemId: "1292052", sk: "", userId: "" });
+    const items = await loadDefaultCatalog({ collectionId: "movie_top250", page: "1", sk: "", userId: "" });
+    expect(items[0]?.actions?.map((a) => a.id)).toEqual(["done:movie:1292052", "unmark:movie:1292052"]);
+    expect(items[1]?.actions?.map((a) => a.id)).toEqual(["mark:movie:1291546", "unmark:movie:1291546"]);
+
+    // Unmark 1292052 -> removed from cache -> unmark disappears
+    await collectDoubanItem({ actionId: "unmark:movie:1292052", itemId: "1292052", sk: "", userId: "" });
+    const afterUnmark = await loadDefaultCatalog({ collectionId: "movie_top250", page: "1", sk: "", userId: "" });
+    expect(afterUnmark[0]?.actions?.map((a) => a.id)).toEqual(["mark:movie:1292052", "done:movie:1292052"]);
   });
 });

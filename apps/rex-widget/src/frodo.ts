@@ -31,6 +31,7 @@ import {
 } from "@douban-bridge/contracts/frodo";
 import type { z } from "zod/v4";
 import {
+  type CachedInterestStatus,
   clearLoginSession,
   type DoubanLoginSession,
   getLoginSession,
@@ -40,6 +41,7 @@ import {
   normalizeExpiresAt,
   safeI18n,
   saveLoginSession,
+  updateInterestStatusMap,
 } from "./auth";
 
 export class FrodoApiError extends Error {
@@ -232,6 +234,7 @@ async function frodo<T extends z.ZodType>(options: {
     });
 
   let response: RawHttpResult;
+  const publicFallbackMsg = !session && auth !== "required";
   try {
     response = await execute(session);
   } catch (error) {
@@ -240,10 +243,10 @@ async function frodo<T extends z.ZodType>(options: {
       try {
         response = await execute(refreshed);
       } catch {
-        throw new FrodoApiError(auth === "none" ? "Douban request failed" : safeI18n("豆瓣请求失败，请稍后重试"));
+        throw new FrodoApiError(publicFallbackMsg ? "Douban request failed" : safeI18n("豆瓣请求失败，请稍后重试"));
       }
     } else {
-      throw new FrodoApiError(auth === "none" ? "Douban request failed" : safeI18n("豆瓣请求失败，请稍后重试"));
+      throw new FrodoApiError(publicFallbackMsg ? "Douban request failed" : safeI18n("豆瓣请求失败，请稍后重试"));
     }
   }
 
@@ -271,39 +274,58 @@ async function frodo<T extends z.ZodType>(options: {
       await clearSessionIfCurrent(session);
       throw new FrodoApiError(safeI18n("豆瓣登录已失效，请重新登录"), apiErr.code);
     }
-    if (auth === "none") {
+    if (publicFallbackMsg) {
       throw new FrodoApiError("Douban request failed", apiErr.code);
     }
     throw new FrodoApiError(apiErr.localized_message || apiErr.msg || safeI18n("豆瓣请求失败"), apiErr.code);
   }
 
   if (response.statusCode !== 200 || response.data == null) {
-    throw new FrodoApiError(auth === "none" ? "Douban request failed" : safeI18n("豆瓣请求失败"));
+    throw new FrodoApiError(publicFallbackMsg ? "Douban request failed" : safeI18n("豆瓣请求失败"));
   }
 
   try {
     return options.schema.parse(response.data);
   } catch {
-    throw new FrodoApiError(auth === "none" ? "Douban request failed" : safeI18n("豆瓣数据解析失败"));
+    throw new FrodoApiError(publicFallbackMsg ? "Douban request failed" : safeI18n("豆瓣数据解析失败"));
   }
 }
 
+async function syncItemsInterestCache(items: DoubanSubjectCollectionItem[]): Promise<void> {
+  const session = await getLoginSession();
+  if (!session || items.length === 0) return;
+  const updates: Record<string, CachedInterestStatus | null> = {};
+  for (const item of items) {
+    if (item.interestStatus) {
+      updates[String(item.id)] = item.interestStatus;
+    } else if (item.interest === null) {
+      updates[String(item.id)] = null;
+    }
+  }
+  await updateInterestStatusMap(session.userId, updates);
+}
+
 export async function fetchSubjectCollectionItems(collectionId: string, skip = 0) {
-  return frodo({
+  const result = await frodo({
     path: `/subject_collection/${collectionId}/items`,
     params: { start: skip, count: 20 },
     schema: doubanSubjectCollectionSchema,
+    auth: "optional",
   });
+  await syncItemsInterestCache(result.subject_collection_items);
+  return result;
 }
 
 export async function fetchSearchItems(query: string, skip = 0): Promise<DoubanSubjectCollectionItem[]> {
   const q = query.trim();
   if (!q) throw new Error(safeI18n("搜索关键词不能为空"));
   const { items } = await frodo({
-    path: "/search/weixin",
-    params: { q, start: skip, count: 20 },
+    path: "/search/subjects",
+    params: { q, type: "movie", need_types: 0, start: skip, count: 20 },
     schema: doubanSearchSchema,
+    auth: "optional",
   });
+  await syncItemsInterestCache(items);
   return items;
 }
 
@@ -317,7 +339,9 @@ export async function fetchRecommendItems(
     path: `/${type}/recommend`,
     params: { tags, start: skip, count: 20, sort },
     schema: doubanRecommendSchema,
+    auth: "optional",
   });
+  await syncItemsInterestCache(items);
   return items;
 }
 
@@ -367,12 +391,18 @@ export async function fetchUserInterests(options: {
   if (options.mediaType === "movie" || options.mediaType === "tv") {
     params.subtype_tag = options.mediaType;
   }
-  return frodo({
+  const result = await frodo({
     path: `/user/${encodeURIComponent(session.userId)}/interests`,
     params,
     schema: doubanUserInterestsSchema,
     auth: "required",
   });
+  const updates: Record<string, CachedInterestStatus | null> = {};
+  for (const entry of result.interests) {
+    updates[String(entry.subject.id)] = options.status;
+  }
+  await updateInterestStatusMap(session.userId, updates);
+  return result;
 }
 
 export async function markDoubanSubject(options: {
@@ -393,13 +423,20 @@ export async function markDoubanSubject(options: {
     if (options.tags) params.tags = options.tags;
     if (options.comment) params.comment = options.comment;
   }
-  return frodo({
+  const res = await frodo({
     method: "POST",
     path: `/${options.itemType}/${id}/${options.action}`,
     params,
     schema: doubanInterestActionSchema,
     auth: "required",
   });
+  const session = await getLoginSession();
+  if (session) {
+    await updateInterestStatusMap(session.userId, {
+      [id]: options.action === "unmark" ? null : options.action,
+    });
+  }
+  return res;
 }
 
 export async function fetchUserDoulists(kind: DoubanDoulistKind, skip = 0, count = 50): Promise<DoubanDoulistList> {
@@ -417,12 +454,14 @@ export async function fetchUserDoulists(kind: DoubanDoulistKind, skip = 0, count
 }
 
 export async function fetchDoulistPosts(doulistId: string, skip = 0, count = 20): Promise<DoubanDoulistPosts> {
-  return frodo({
+  const result = await frodo({
     path: `/doulist/${encodeURIComponent(doulistId)}/posts`,
     params: { start: skip, count },
     schema: doubanDoulistPostsSchema,
     auth: "optional",
   });
+  await syncItemsInterestCache(result.items);
+  return result;
 }
 
 export async function fetchRelatedDoulists(
