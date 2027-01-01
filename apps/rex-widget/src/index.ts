@@ -9,7 +9,24 @@ import {
   type YearlyRankingId,
 } from "@douban-bridge/contracts/collections";
 import { handleCollectDoubanItem } from "./actions";
-import { clearLoginSession, DOUBAN_LOGIN_URL, getLoginSession, isLoginExpired, safeI18n } from "./auth";
+import {
+  clearLoginSession,
+  createLoggedOutMarker,
+  DOUBAN_CALLBACK_SESSION_PARAM,
+  DOUBAN_LOGIN_URL,
+  DOUBAN_SESSION_GLOBAL_PARAM,
+  extractCallbackSessionParam,
+  getLoginSession,
+  getOrCreateDeviceId,
+  isLoginExpired,
+  parseLoginSession,
+  STORAGE_KEYS,
+  safeI18n,
+  saveLoginSession,
+  serializeLoginSession,
+  setSyncedSeed,
+  syncLoginSessionFromGlobalParams,
+} from "./auth";
 import {
   loadCatalog,
   loadMyCollections as loadMyCollectionsFromCloud,
@@ -27,7 +44,7 @@ import {
   resolveSelectedCollectionId,
   resolveSubCollectionId,
 } from "./dynamic-options";
-import type { DoubanDoulistKind, DoubanInterestStatus } from "./frodo";
+import { type DoubanDoulistKind, type DoubanInterestStatus, FrodoApiError, refreshDoubanSession } from "./frodo";
 
 const widgetVersion = (() => {
   if (process.env.NODE_ENV === "production") {
@@ -90,19 +107,29 @@ async function queryFromParams(params: { collectionId: string; subCollectionId?:
   return catalogQuerySchema.parse({ collectionId: targetId, skip });
 }
 
+async function syncGlobalSession(raw?: string): Promise<void> {
+  if (await syncLoginSessionFromGlobalParams(raw)) {
+    clearMyDoulistsCache();
+  }
+}
+
 const loadCatalogForWidget = async (
   params: DoubanBridge.GlobalParams & {
     collectionId: string;
     subCollectionId?: string;
     page?: string | number;
   },
-) => loadCatalog(await queryFromParams(params), (params.sk ?? "").trim(), params.userId ?? "");
+) => {
+  await syncGlobalSession(params.doubanSession);
+  return loadCatalog(await queryFromParams(params), (params.sk ?? "").trim(), params.userId ?? "");
+};
 
 loadDefaultCatalog = loadCatalogForWidget;
 loadGenreCatalog = loadCatalogForWidget;
 loadYearlyCatalog = loadCatalogForWidget;
 
 loadSelectedCatalog = async (params) => {
+  await syncGlobalSession(params.doubanSession);
   const skip = pageSkip(params.page);
   const type: "movie" | "tv" = params.type === "tv" ? "tv" : "movie";
   const collectionId = await resolveSelectedCollectionId(type, params.collectionId);
@@ -138,8 +165,9 @@ function recommendTags(params: { genre?: string; subGenre?: string; region?: str
 const loadRecommendForWidget = async (
   type: "movie" | "tv",
   params: DoubanBridge.GlobalParams & (LoadMovieRecommendCatalogParams | LoadTvRecommendCatalogParams),
-) =>
-  loadRecommend(
+) => {
+  await syncGlobalSession(params.doubanSession);
+  return loadRecommend(
     type,
     recommendTags(params),
     String(params.sort ?? "T").trim() || "T",
@@ -147,16 +175,19 @@ const loadRecommendForWidget = async (
     (params.sk ?? "").trim(),
     params.userId ?? "",
   );
+};
 
 loadMovieRecommendCatalog = (params) => loadRecommendForWidget("movie", params);
 loadTvRecommendCatalog = (params) => loadRecommendForWidget("tv", params);
 
-loadSearch = async (params) =>
-  searchFromCloud(
+loadSearch = async (params) => {
+  await syncGlobalSession(params.doubanSession);
+  return searchFromCloud(
     (params.keyword || String(Reflect.get(params, "query") ?? "")).trim(),
     (params.sk ?? "").trim(),
     params.userId ?? "",
   );
+};
 
 function normalizeInterestStatus(value?: string): DoubanInterestStatus {
   if (value === "doing" || value === "done" || value === "mark") return value;
@@ -174,18 +205,24 @@ function normalizeDoulistKind(value?: string): DoubanDoulistKind {
   return value === "following" ? "following" : "created";
 }
 
-loadMyCollections = async (params) =>
-  loadMyCollectionsFromCloud(
+loadMyCollections = async (params) => {
+  await syncGlobalSession(params.doubanSession);
+  return loadMyCollectionsFromCloud(
     normalizeInterestStatus(params.status),
     normalizeCollectionType(params.type),
     pageSkip(params.page),
     (params.sk ?? "").trim(),
     params.userId ?? "",
   );
+};
 
-loadMyDoulists = async (params) => fetchMyDoulistOptions(normalizeDoulistKind(params.kind));
+loadMyDoulists = async (params) => {
+  await syncGlobalSession(params.doubanSession);
+  return fetchMyDoulistOptions(normalizeDoulistKind(params.kind));
+};
 
 loadMyDoulistCatalog = async (params) => {
+  await syncGlobalSession(params.doubanSession);
   const session = await getLoginSession();
   if (!session) {
     const expired = await isLoginExpired();
@@ -197,27 +234,103 @@ loadMyDoulistCatalog = async (params) => {
   return loadMyDoulistItems(target, pageSkip(params.page), (params.sk ?? "").trim(), params.userId ?? "");
 };
 
-refreshMyDoulists = async () => {
+refreshMyDoulists = async (params) => {
+  await syncGlobalSession(params?.doubanSession);
   clearMyDoulistsCache();
   return { message: safeI18n("已刷新豆列列表"), refresh: true };
 };
 
-loginDouban = async () => {
+loginDouban = async (params) => {
+  const record = (params ?? {}) as Record<string, string | undefined>;
+  const isCallback = Boolean(
+    record.callbackUrl ||
+      record[DOUBAN_CALLBACK_SESSION_PARAM] !== undefined ||
+      record[STORAGE_KEYS.loginSession] !== undefined,
+  );
+  if (isCallback) {
+    const rawSession = extractCallbackSessionParam(record);
+    const parsed = parseLoginSession(rawSession);
+    if (!parsed) {
+      return { message: safeI18n("登录回调数据无效，请重新登录") };
+    }
+    const session = { ...parsed, udid: parsed.udid || (await getOrCreateDeviceId()) };
+    const serialized = serializeLoginSession(session);
+    await saveLoginSession(session, serialized);
+    clearMyDoulistsCache();
+    return {
+      globalParams: { [DOUBAN_SESSION_GLOBAL_PARAM]: serialized },
+      refresh: true,
+      message: session.userName ? `${safeI18n("已登录豆瓣账号")}：${session.userName}` : safeI18n("已登录豆瓣账号"),
+    };
+  }
+
   clearMyDoulistsCache();
-  await Widget.openWebView({ url: DOUBAN_LOGIN_URL, title: safeI18n("登录豆瓣") });
+  return {
+    openUrl: DOUBAN_LOGIN_URL,
+    title: safeI18n("登录豆瓣"),
+    callbackAction: "login",
+  };
 };
 
-logoutDouban = async () => {
+refreshDoubanLogin = async (params) => {
+  await syncGlobalSession(params?.doubanSession);
   const session = await getLoginSession();
   if (!session) {
-    return { message: safeI18n("当前未登录豆瓣账号") };
+    const expired = await isLoginExpired();
+    return { message: safeI18n(expired ? "豆瓣登录已失效，请重新登录" : "当前未登录豆瓣账号") };
   }
-  await clearLoginSession(false);
-  clearMyDoulistsCache();
-  return { message: safeI18n("已退出豆瓣登录"), refresh: true };
+  try {
+    const refreshed = await refreshDoubanSession(session);
+    const serialized = serializeLoginSession(refreshed);
+    await saveLoginSession(refreshed, serialized);
+    clearMyDoulistsCache();
+    return {
+      globalParams: { [DOUBAN_SESSION_GLOBAL_PARAM]: serialized },
+      refresh: true,
+      message: safeI18n("已刷新并同步豆瓣登录态"),
+    };
+  } catch (error) {
+    if (
+      error instanceof FrodoApiError &&
+      (error.code === 119 || error.code === 123 || error.code === 103 || error.code === 106)
+    ) {
+      const marker = createLoggedOutMarker();
+      await setSyncedSeed(marker);
+      clearMyDoulistsCache();
+      return {
+        globalParams: { [DOUBAN_SESSION_GLOBAL_PARAM]: marker },
+        refresh: true,
+        message: error.message,
+      };
+    }
+    return {
+      message: error instanceof Error ? error.message : safeI18n("豆瓣登录续期失败，请稍后重试"),
+    };
+  }
 };
 
-collectDoubanItem = async (params) => handleCollectDoubanItem(params);
+logoutDouban = async (params) => {
+  await syncGlobalSession(params?.doubanSession);
+  const session = await getLoginSession();
+  const hasGlobalSession = Boolean(parseLoginSession(params?.doubanSession));
+  if (!session && !hasGlobalSession) {
+    return { message: safeI18n("当前未登录豆瓣账号") };
+  }
+  const marker = createLoggedOutMarker();
+  await clearLoginSession(false);
+  await setSyncedSeed(marker);
+  clearMyDoulistsCache();
+  return {
+    globalParams: { [DOUBAN_SESSION_GLOBAL_PARAM]: marker },
+    message: safeI18n("已退出豆瓣登录"),
+    refresh: true,
+  };
+};
+
+collectDoubanItem = async (params) => {
+  await syncGlobalSession(params.doubanSession);
+  return handleCollectDoubanItem(params);
+};
 
 function enumOptions(items: { id: string; name: string }[]) {
   return items.map((item) => ({ title: item.name, value: item.id }));
@@ -252,8 +365,14 @@ const i18n = {
     我创建的: "我建立的",
     我关注的: "我關注的",
     刷新豆列: "重新整理豆列",
+    豆瓣登录态: "豆瓣登入狀態",
     登录豆瓣: "登入豆瓣",
+    刷新豆瓣登录: "重新整理豆瓣登入",
     退出豆瓣登录: "登出豆瓣",
+    已登录豆瓣账号: "已登入豆瓣帳號",
+    已刷新并同步豆瓣登录态: "已重新整理並同步豆瓣登入狀態",
+    "登录回调数据无效，请重新登录": "登入回呼資料無效，請重新登入",
+    "豆瓣登录续期失败，请稍后重试": "豆瓣登入續期失敗，請稍後重試",
     标为想看: "標為想看",
     标为在看: "標為在看",
     标为看过: "標為看過",
@@ -299,8 +418,14 @@ const i18n = {
     我创建的: "Created by Me",
     我关注的: "Following",
     刷新豆列: "Refresh Doulists",
+    豆瓣登录态: "Douban Session",
     登录豆瓣: "Sign in to Douban",
+    刷新豆瓣登录: "Refresh Douban Login",
     退出豆瓣登录: "Sign out of Douban",
+    已登录豆瓣账号: "Signed in to Douban",
+    已刷新并同步豆瓣登录态: "Douban session refreshed and synced",
+    "登录回调数据无效，请重新登录": "Invalid login callback data, please sign in again",
+    "豆瓣登录续期失败，请稍后重试": "Failed to refresh Douban session, please try again later",
     标为想看: "Mark as Wish",
     标为在看: "Mark as Watching",
     标为看过: "Mark as Watched",
@@ -465,9 +590,19 @@ WidgetMetadata = {
       title: "用户 ID",
       type: "userId",
     },
+    {
+      name: DOUBAN_SESSION_GLOBAL_PARAM,
+      title: "豆瓣登录态",
+      type: "input",
+      belongTo: {
+        paramName: "sk",
+        value: ["__douban_internal_session__"],
+      },
+    },
   ],
   globalActions: [
     { id: "login", title: "登录豆瓣", functionName: "loginDouban" },
+    { id: "refreshLogin", title: "刷新豆瓣登录", functionName: "refreshDoubanLogin" },
     { id: "logout", title: "退出豆瓣登录", functionName: "logoutDouban" },
   ],
   i18n,

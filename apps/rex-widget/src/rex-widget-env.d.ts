@@ -8,6 +8,8 @@ declare namespace DoubanBridge {
         sk: string;
         /** 用户 ID */
         userId: string;
+        /** 豆瓣登录态 */
+        doubanSession?: string;
     }
 }
 
@@ -681,6 +683,11 @@ declare let refreshMyDoulists: (params: LoadMyDoulistCatalogParams & WidgetEditA
 /** Global action handler: loginDouban */
 declare let loginDouban: (params: DoubanBridge.GlobalParams & WidgetGlobalActionParams) => WidgetActionResult | void | Promise<WidgetActionResult | void>;
 //#endregion globalActions:loginDouban
+
+//#region globalActions:refreshDoubanLogin
+/** Global action handler: refreshDoubanLogin */
+declare let refreshDoubanLogin: (params: DoubanBridge.GlobalParams & WidgetGlobalActionParams) => WidgetActionResult | void | Promise<WidgetActionResult | void>;
+//#endregion globalActions:refreshDoubanLogin
 
 //#region globalActions:logoutDouban
 /** Global action handler: logoutDouban */

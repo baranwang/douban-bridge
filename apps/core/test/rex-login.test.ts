@@ -3,25 +3,36 @@ import { createHmac } from "node:crypto";
 import test, { describe, mock } from "node:test";
 import { FRODO_KEY, FRODO_SECRET, FRODO_USER_AGENT, rfc3986Encode } from "@douban-bridge/contracts/frodo";
 import { app } from "../src/app";
-import { parseRexKvCallback } from "../src/libs/rex-callback";
-import { DOUBAN_LOGIN_SESSION_KEY } from "../src/routes/rex-login";
+import { parseRexCallback, parseRexKvCallback } from "../src/libs/rex-callback";
+import { DOUBAN_CALLBACK_SESSION_PARAM, DOUBAN_LOGIN_SESSION_KEY } from "../src/routes/rex-login";
 import { withTestContext } from "./context";
 
 const ORIGIN = "https://douban-bridge.baran.wang";
 const CALLBACK = "rex://module-kv?id=douban.bridge";
 
 describe("rex douban login", { concurrency: false }, () => {
-  test("parseRexKvCallback allows only Rex KV callback addresses", () => {
+  test("parseRexCallback allows Rex KV and action callback addresses only", () => {
+    assert.equal(parseRexCallback("rex://module-kv?id=douban.bridge")?.kind, "kv");
+    assert.equal(parseRexCallback("rexnow://widget-kv?id=douban.bridge")?.kind, "kv");
+    assert.equal(parseRexCallback("https://rexnow.tv/module-kv?id=douban.bridge")?.kind, "kv");
+    assert.equal(parseRexCallback("http://192.168.1.10:8080/kv?k=abc")?.kind, "kv");
+    assert.equal(parseRexCallback("http://10.0.0.5:9000/kv")?.kind, "kv");
+    assert.equal(parseRexCallback("rex://module-callback?id=douban.bridge&action=login")?.kind, "action");
+    assert.equal(parseRexCallback("rexnow://widget-callback?id=douban.bridge&action=login")?.kind, "action");
+    assert.equal(parseRexCallback("https://rexnow.tv/module-callback?id=douban.bridge&action=login")?.kind, "action");
+    assert.equal(parseRexCallback("http://192.168.1.10:8080/callback?k=abc&action=login")?.kind, "action");
+    assert.equal(parseRexCallback("https://evil.example/module-kv"), null);
+    assert.equal(parseRexCallback("https://evil.example/module-callback"), null);
+    assert.equal(parseRexCallback("http://8.8.8.8:8080/kv"), null);
+    assert.equal(parseRexCallback("http://8.8.8.8:8080/callback"), null);
+    assert.equal(parseRexCallback("rex://user:pass@module-kv"), null);
+    assert.equal(parseRexCallback("rex://user:pass@module-callback"), null);
+    assert.equal(parseRexCallback("javascript:alert(1)"), null);
+    assert.equal(parseRexCallback(""), null);
+
+    // Legacy helper remains KV-only
     assert.ok(parseRexKvCallback("rex://module-kv?id=douban.bridge"));
-    assert.ok(parseRexKvCallback("rexnow://widget-kv?id=douban.bridge"));
-    assert.ok(parseRexKvCallback("https://rexnow.tv/module-kv?id=douban.bridge"));
-    assert.ok(parseRexKvCallback("http://192.168.1.10:8080/kv?k=abc"));
-    assert.ok(parseRexKvCallback("http://10.0.0.5:9000/kv"));
-    assert.equal(parseRexKvCallback("https://evil.example/module-kv"), null);
-    assert.equal(parseRexKvCallback("http://8.8.8.8:8080/kv"), null);
-    assert.equal(parseRexKvCallback("rex://user:pass@module-kv"), null);
-    assert.equal(parseRexKvCallback("javascript:alert(1)"), null);
-    assert.equal(parseRexKvCallback(""), null);
+    assert.equal(parseRexKvCallback("rex://module-callback?id=douban.bridge&action=login"), null);
   });
 
   test("GET /rex/login SSR renders login form when callback is valid and fallback prompt otherwise", async () => {
@@ -303,6 +314,74 @@ describe("rex douban login", { concurrency: false }, () => {
         assert.equal(forms[1]?.get("randstr"), "@abc");
         assert.equal(forms[1]?.get("tc_app_id"), "2044348370");
         assert.equal(forms[1]?.get("udid"), firstData.udid);
+      } finally {
+        mock.restoreAll();
+      }
+    });
+  });
+
+  test("module-callback and tvOS /callback return session query param while preserving action and k", async () => {
+    await withTestContext(async (env, ctx) => {
+      try {
+        mock.method(globalThis, "fetch", async () =>
+          Response.json({
+            access_token: "at_cb",
+            refresh_token: "rt_cb",
+            expires_in: 1798646739,
+            douban_user_id: 149027265,
+            douban_user_name: "Baran",
+          }),
+        );
+
+        const actionCb = "rex://module-callback?id=douban.bridge&action=login";
+        const ssr = await app.fetch(
+          new Request(`${ORIGIN}/rex/login?callback=${encodeURIComponent(actionCb)}`),
+          env,
+          ctx,
+        );
+        assert.equal(ssr.status, 200);
+        assert.match(await ssr.text(), /"hasCallback":true/);
+
+        const res = await app.fetch(
+          new Request(`${ORIGIN}/rex/login/api/password`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ username: "u@example.com", password: "secret", callback: actionCb }),
+          }),
+          env,
+          ctx,
+        );
+        assert.equal(res.status, 200);
+        const data = (await res.json()) as { status: string; redirect: string };
+        const redirectUrl = new URL(data.redirect);
+        assert.equal(redirectUrl.protocol, "rex:");
+        assert.equal(redirectUrl.host, "module-callback");
+        assert.equal(redirectUrl.searchParams.get("id"), "douban.bridge");
+        assert.equal(redirectUrl.searchParams.get("action"), "login");
+        assert.equal(redirectUrl.searchParams.get(DOUBAN_LOGIN_SESSION_KEY), null);
+        const payload = JSON.parse(redirectUrl.searchParams.get(DOUBAN_CALLBACK_SESSION_PARAM) ?? "{}");
+        assert.equal(payload.accessToken, "at_cb");
+        assert.equal(payload.userId, "149027265");
+
+        const tvCb = "http://192.168.50.10:12345/callback?k=tvtok&id=douban.bridge&action=login";
+        const tvRes = await app.fetch(
+          new Request(`${ORIGIN}/rex/login/api/password`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ username: "u@example.com", password: "secret", callback: tvCb }),
+          }),
+          env,
+          ctx,
+        );
+        assert.equal(tvRes.status, 200);
+        const tvRedirect = new URL(((await tvRes.json()) as { redirect: string }).redirect);
+        assert.equal(tvRedirect.pathname, "/callback");
+        assert.equal(tvRedirect.searchParams.get("k"), "tvtok");
+        assert.equal(tvRedirect.searchParams.get("action"), "login");
+        assert.equal(
+          JSON.parse(tvRedirect.searchParams.get(DOUBAN_CALLBACK_SESSION_PARAM) ?? "{}").accessToken,
+          "at_cb",
+        );
       } finally {
         mock.restoreAll();
       }
