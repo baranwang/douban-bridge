@@ -30,6 +30,8 @@ interface JsonBody {
   ticket?: unknown;
   randstr?: unknown;
   tcAppId?: unknown;
+  captchaId?: unknown;
+  captchaSolution?: unknown;
   refreshToken?: unknown;
   callback?: unknown;
 }
@@ -123,6 +125,8 @@ rexLoginRoute.post("/api/phone/code", async (c) => {
     ticket: str(body.ticket) || undefined,
     randstr: str(body.randstr) || undefined,
     tcAppId: str(body.tcAppId) || undefined,
+    captchaId: str(body.captchaId) || undefined,
+    captchaSolution: str(body.captchaSolution) || undefined,
   });
   return c.json(result);
 });

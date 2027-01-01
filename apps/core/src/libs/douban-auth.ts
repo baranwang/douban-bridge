@@ -182,7 +182,16 @@ export interface RequestPhoneCodeResult {
   status: "sent" | "captcha";
   message?: string;
   tcAppId?: string;
+  touchCapUrl?: string;
+  captchaId?: string;
+  captchaImageUrl?: string;
   udid: string;
+}
+
+function readString(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined;
+  const trimmed = value.trim();
+  return trimmed || undefined;
 }
 
 export async function requestPhoneCode(params: {
@@ -192,6 +201,8 @@ export async function requestPhoneCode(params: {
   ticket?: string;
   randstr?: string;
   tcAppId?: string;
+  captchaId?: string;
+  captchaSolution?: string;
 }): Promise<RequestPhoneCodeResult> {
   const udid = params.udid?.trim() || generateFrodoDeviceId();
   const fields: Record<string, string> = {
@@ -201,16 +212,33 @@ export async function requestPhoneCode(params: {
   if (params.ticket) fields.ticket = params.ticket;
   if (params.randstr) fields.randstr = params.randstr;
   if (params.tcAppId) fields.tc_app_id = params.tcAppId;
+  if (params.captchaId) fields.captcha_id = params.captchaId;
+  if (params.captchaSolution) fields.captcha_solution = params.captchaSolution;
 
   const { status, body } = await postSignedForm(REQUEST_PHONE_CODE_URL, fields, udid);
   const err = extractFrodoError(body);
   const payloadStatus = typeof body.status === "string" ? body.status : "";
+  const payload = body.payload && typeof body.payload === "object" ? (body.payload as JsonRecord) : undefined;
+  const tcAppId = readString(payload?.tc_app_id) ?? readString(body.tc_app_id);
+  const touchCapUrl = readString(payload?.touch_cap_url) ?? readString(body.touch_cap_url);
+  const captchaId = readString(payload?.captcha_id) ?? readString(body.captcha_id);
+  const captchaImageUrl = readString(payload?.captcha_image_url) ?? readString(body.captcha_image_url);
 
-  if (err?.code === 1007 || payloadStatus === "captcha" || body.tc_app_id) {
+  if (
+    err?.code === 5031 ||
+    err?.code === 1007 ||
+    body.msg === "captcha_required" ||
+    payloadStatus === "captcha" ||
+    tcAppId ||
+    captchaId
+  ) {
     return {
       status: "captcha",
-      message: friendlyErrorMessage(err?.code, body, "豆瓣要求图形验证码，请改用账号密码登录或稍后重试"),
-      tcAppId: typeof body.tc_app_id === "string" ? body.tc_app_id : undefined,
+      message: friendlyErrorMessage(err?.code, body, "请完成安全验证后重新获取验证码"),
+      tcAppId,
+      touchCapUrl,
+      captchaId,
+      captchaImageUrl,
       udid,
     };
   }

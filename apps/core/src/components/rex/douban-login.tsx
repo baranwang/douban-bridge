@@ -15,7 +15,83 @@ interface ApiError extends Error {
   code?: number;
 }
 
+interface PhoneCodeResponse {
+  status: "sent" | "captcha";
+  message?: string;
+  tcAppId?: string;
+  touchCapUrl?: string;
+  captchaId?: string;
+  captchaImageUrl?: string;
+  udid?: string;
+}
+
+interface TencentCaptchaResult {
+  ret: number;
+  ticket?: string;
+  randstr?: string;
+  appid?: string;
+}
+
+interface TencentCaptchaInstance {
+  show(): void;
+}
+
+type TencentCaptchaConstructor = new (
+  appId: string,
+  callback: (result: TencentCaptchaResult) => void,
+) => TencentCaptchaInstance;
+
+declare global {
+  interface Window {
+    TencentCaptcha?: TencentCaptchaConstructor;
+  }
+}
+
 const AREA_CODES = ["+86", "+852", "+853", "+886", "+1", "+44", "+81"] as const;
+const DEFAULT_TCAPTCHA_URL = "https://turing.captcha.qcloud.com/TCaptcha.js";
+const ALLOWED_TCAPTCHA_HOSTS = new Set(["turing.captcha.qcloud.com", "ssl.captcha.qq.com"]);
+
+let tcaptchaScriptPromise: Promise<TencentCaptchaConstructor> | null = null;
+
+function resolveCaptchaScriptUrl(raw?: string): string {
+  if (!raw) return DEFAULT_TCAPTCHA_URL;
+  try {
+    const parsed = new URL(raw);
+    if (parsed.protocol === "https:" && ALLOWED_TCAPTCHA_HOSTS.has(parsed.hostname)) {
+      return parsed.href;
+    }
+  } catch {
+    /* fall through */
+  }
+  return DEFAULT_TCAPTCHA_URL;
+}
+
+function loadTencentCaptcha(scriptUrl?: string): Promise<TencentCaptchaConstructor> {
+  if (typeof window !== "undefined" && typeof window.TencentCaptcha === "function") {
+    return Promise.resolve(window.TencentCaptcha);
+  }
+  if (!tcaptchaScriptPromise) {
+    tcaptchaScriptPromise = new Promise((resolve, reject) => {
+      const script = document.createElement("script");
+      script.src = resolveCaptchaScriptUrl(scriptUrl);
+      script.async = true;
+      script.onload = () => {
+        if (typeof window.TencentCaptcha === "function") {
+          resolve(window.TencentCaptcha);
+        } else {
+          tcaptchaScriptPromise = null;
+          reject(new Error("安全验证组件初始化失败"));
+        }
+      };
+      script.onerror = () => {
+        tcaptchaScriptPromise = null;
+        reject(new Error("安全验证组件加载失败"));
+      };
+      document.head.appendChild(script);
+    });
+  }
+  return tcaptchaScriptPromise;
+}
 
 async function postJson<T>(path: string, body: Record<string, unknown>): Promise<T> {
   const res = await fetch(`/rex/login/api${path}`, {
@@ -43,6 +119,8 @@ export function DoubanLogin({ hasCallback }: DoubanLoginProps) {
   const [countdown, setCountdown] = useState(0);
   const [sendingCode, setSendingCode] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const [imageCaptcha, setImageCaptcha] = useState<{ id: string; url: string } | null>(null);
+  const [captchaSolution, setCaptchaSolution] = useState("");
   const [status, setStatus] = useState<{ text: string; error?: boolean } | null>(null);
 
   useEffect(() => {
@@ -58,7 +136,14 @@ export function DoubanLogin({ hasCallback }: DoubanLoginProps) {
     return new URLSearchParams(window.location.search).get("callback") ?? "";
   };
 
-  const handleSendCode = async () => {
+  const requestCode = async (extra?: {
+    udid?: string;
+    ticket?: string;
+    randstr?: string;
+    tcAppId?: string;
+    captchaId?: string;
+    captchaSolution?: string;
+  }) => {
     const number = phone.trim();
     if (!number) {
       setStatus({ text: "请先输入手机号", error: true });
@@ -67,16 +152,69 @@ export function DoubanLogin({ hasCallback }: DoubanLoginProps) {
     setSendingCode(true);
     setStatus({ text: "正在发送验证码…" });
     try {
-      const data = await postJson<{ status: "sent" | "captcha"; message?: string; udid?: string }>("/phone/code", {
+      const activeUdid = extra?.udid || udid || undefined;
+      const data = await postJson<PhoneCodeResponse>("/phone/code", {
         number,
         areaCode,
-        udid: udid || undefined,
+        udid: activeUdid,
+        ticket: extra?.ticket,
+        randstr: extra?.randstr,
+        tcAppId: extra?.tcAppId,
+        captchaId: extra?.captchaId,
+        captchaSolution: extra?.captchaSolution,
       });
-      if (data.udid) setUdid(data.udid);
+      const nextUdid = data.udid || activeUdid || "";
+      if (nextUdid) setUdid(nextUdid);
+
       if (data.status === "captcha") {
-        setStatus({ text: data.message || "豆瓣要求图形验证码，请改用密码登录或稍后重试", error: true });
+        // 优先弹出豆瓣官方返回的腾讯防水墙交互式验证，由用户本人完成
+        if (data.tcAppId) {
+          setStatus({ text: "请完成安全验证…" });
+          try {
+            const TencentCaptcha = await loadTencentCaptcha(data.touchCapUrl);
+            const result = await new Promise<TencentCaptchaResult>((resolve) => {
+              const instance = new TencentCaptcha(data.tcAppId as string, resolve);
+              instance.show();
+            });
+            if (result.ret === 0 && result.ticket && result.randstr) {
+              setImageCaptcha(null);
+              setCaptchaSolution("");
+              await requestCode({
+                udid: nextUdid,
+                ticket: result.ticket,
+                randstr: result.randstr,
+                tcAppId: data.tcAppId,
+              });
+              return;
+            }
+            setStatus({ text: "已取消安全验证，请重试", error: true });
+            return;
+          } catch {
+            // 腾讯验证脚本加载失败时降级到图形验证码输入
+            if (data.captchaId && data.captchaImageUrl) {
+              setImageCaptcha({ id: data.captchaId, url: data.captchaImageUrl });
+              setCaptchaSolution("");
+              setStatus({ text: "请输入下方图形验证码后重新获取", error: true });
+              return;
+            }
+            setStatus({ text: "安全验证加载失败，请稍后重试或改用密码登录", error: true });
+            return;
+          }
+        }
+
+        if (data.captchaId && data.captchaImageUrl) {
+          setImageCaptcha({ id: data.captchaId, url: data.captchaImageUrl });
+          setCaptchaSolution("");
+          setStatus({ text: "请输入下方图形验证码后重新获取", error: true });
+          return;
+        }
+
+        setStatus({ text: data.message || "豆瓣要求安全验证，请改用密码登录或稍后重试", error: true });
         return;
       }
+
+      setImageCaptcha(null);
+      setCaptchaSolution("");
       setCountdown(60);
       setStatus({ text: "验证码已发送，请查收短信" });
     } catch (error) {
@@ -84,6 +222,14 @@ export function DoubanLogin({ hasCallback }: DoubanLoginProps) {
     } finally {
       setSendingCode(false);
     }
+  };
+
+  const handleSendCode = () => {
+    if (imageCaptcha && captchaSolution.trim()) {
+      void requestCode({ captchaId: imageCaptcha.id, captchaSolution: captchaSolution.trim() });
+      return;
+    }
+    void requestCode();
   };
 
   const handlePhoneSubmit = async (event: FormEvent<HTMLFormElement>) => {
@@ -221,6 +367,25 @@ export function DoubanLogin({ hasCallback }: DoubanLoginProps) {
                     />
                   </div>
                 </label>
+
+                {imageCaptcha ? (
+                  <label className="flex flex-col gap-1.5">
+                    <span className="font-medium text-muted-foreground text-xs">图形验证码</span>
+                    <div className="grid grid-cols-[1fr_auto] items-center gap-2">
+                      <Input
+                        type="text"
+                        placeholder="请输入图中字符"
+                        value={captchaSolution}
+                        onChange={(e) => setCaptchaSolution(e.target.value)}
+                      />
+                      <img
+                        src={imageCaptcha.url}
+                        alt="图形验证码"
+                        className="h-8 rounded-md border border-border bg-muted object-contain"
+                      />
+                    </div>
+                  </label>
+                ) : null}
 
                 <label className="flex flex-col gap-1.5">
                   <span className="font-medium text-muted-foreground text-xs">短信验证码</span>

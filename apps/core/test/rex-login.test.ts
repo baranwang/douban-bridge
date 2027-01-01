@@ -234,4 +234,78 @@ describe("rex douban login", { concurrency: false }, () => {
       }
     });
   });
+
+  test("POST /rex/login/api/phone/code returns Tencent captcha payload on code 5031 and forwards ticket/randstr on retry", async () => {
+    await withTestContext(async (env, ctx) => {
+      try {
+        const forms: URLSearchParams[] = [];
+        let callIdx = 0;
+        mock.method(globalThis, "fetch", async (_input: RequestInfo | URL, init?: RequestInit) => {
+          forms.push(new URLSearchParams(String(init?.body ?? "")));
+          callIdx += 1;
+          if (callIdx === 1) {
+            return Response.json({
+              msg: "captcha_required",
+              localized_message: "需要图形验证码",
+              code: 5031,
+              payload: {
+                captcha_id: "phone:captcha:abc",
+                captcha_image_url: "https://accounts.douban.com/j/captcha/show?vid=phone:captcha:abc&size=small",
+                touch_cap_url: "https://turing.captcha.qcloud.com/TCaptcha.js",
+                tc_app_id: "2044348370",
+              },
+            });
+          }
+          return Response.json({ status: "success" });
+        });
+
+        const first = await app.fetch(
+          new Request(`${ORIGIN}/rex/login/api/phone/code`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ number: "13800138000", areaCode: "+86" }),
+          }),
+          env,
+          ctx,
+        );
+        assert.equal(first.status, 200);
+        const firstData = (await first.json()) as {
+          status: string;
+          tcAppId: string;
+          touchCapUrl: string;
+          captchaId: string;
+          udid: string;
+        };
+        assert.equal(firstData.status, "captcha");
+        assert.equal(firstData.tcAppId, "2044348370");
+        assert.equal(firstData.touchCapUrl, "https://turing.captcha.qcloud.com/TCaptcha.js");
+        assert.equal(firstData.captchaId, "phone:captcha:abc");
+
+        const second = await app.fetch(
+          new Request(`${ORIGIN}/rex/login/api/phone/code`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              number: "13800138000",
+              areaCode: "+86",
+              udid: firstData.udid,
+              ticket: "t03_ticket",
+              randstr: "@abc",
+              tcAppId: firstData.tcAppId,
+            }),
+          }),
+          env,
+          ctx,
+        );
+        assert.equal(second.status, 200);
+        assert.equal(((await second.json()) as { status: string }).status, "sent");
+        assert.equal(forms[1]?.get("ticket"), "t03_ticket");
+        assert.equal(forms[1]?.get("randstr"), "@abc");
+        assert.equal(forms[1]?.get("tc_app_id"), "2044348370");
+        assert.equal(forms[1]?.get("udid"), firstData.udid);
+      } finally {
+        mock.restoreAll();
+      }
+    });
+  });
 });
