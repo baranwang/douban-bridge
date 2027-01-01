@@ -294,49 +294,49 @@ export function DoubanLogin({ hasCallback }: DoubanLoginProps) {
   };
 
   return (
-    <div className="flex min-h-dvh items-center justify-center bg-background px-4 py-8">
-      <main className="w-full max-w-sm rounded-2xl border border-border bg-card p-6 shadow-sm sm:p-7">
-        <header className="mb-6 text-center">
-          <img
-            src="/icon.png"
-            alt="豆瓣"
-            width={52}
-            height={52}
-            className="mx-auto mb-3.5 size-13 rounded-2xl shadow"
-          />
+    <div className="min-h-dvh bg-background">
+      <main className="mx-auto flex min-h-dvh w-full max-w-sm flex-col justify-center px-6 py-10">
+        <header className="mb-8 text-center">
+          <img src="/icon.png" alt="豆瓣" width={56} height={56} className="mx-auto mb-4 size-14" />
           <h1 className="font-semibold text-foreground text-xl tracking-tight">登录豆瓣</h1>
           <p className="mt-1.5 text-muted-foreground text-sm">登录后可查看我的收藏、我的豆列与标记想看</p>
         </header>
 
         {hasCallback ? (
           <>
-            <div className="mb-5 grid grid-cols-2 gap-1 rounded-xl bg-muted p-1" role="tablist" aria-label="登录方式">
-              <button
+            <div
+              className="mb-6 grid h-10 grid-cols-2 gap-1 rounded-lg bg-muted p-1"
+              role="tablist"
+              aria-label="登录方式"
+            >
+              <Button
                 type="button"
                 role="tab"
+                variant="ghost"
                 aria-selected={tab === "phone"}
                 onClick={() => switchTab("phone")}
-                className={`h-9 rounded-lg font-medium text-sm transition ${
+                className={`h-full w-full rounded-md font-medium text-sm ${
                   tab === "phone"
-                    ? "bg-background text-foreground shadow-xs"
-                    : "text-muted-foreground hover:text-foreground"
+                    ? "bg-background text-foreground shadow-xs hover:bg-background"
+                    : "text-muted-foreground hover:bg-transparent hover:text-foreground"
                 }`}
               >
                 验证码登录
-              </button>
-              <button
+              </Button>
+              <Button
                 type="button"
                 role="tab"
+                variant="ghost"
                 aria-selected={tab === "password"}
                 onClick={() => switchTab("password")}
-                className={`h-9 rounded-lg font-medium text-sm transition ${
+                className={`h-full w-full rounded-md font-medium text-sm ${
                   tab === "password"
-                    ? "bg-background text-foreground shadow-xs"
-                    : "text-muted-foreground hover:text-foreground"
+                    ? "bg-background text-foreground shadow-xs hover:bg-background"
+                    : "text-muted-foreground hover:bg-transparent hover:text-foreground"
                 }`}
               >
                 密码登录
-              </button>
+              </Button>
             </div>
 
             {tab === "phone" ? (
@@ -345,7 +345,7 @@ export function DoubanLogin({ hasCallback }: DoubanLoginProps) {
                   <span className="font-medium text-muted-foreground text-xs">手机号</span>
                   <div className="grid grid-cols-[88px_1fr] gap-2">
                     <NativeSelect
-                      className="w-full"
+                      className="w-full [&>select]:h-10 [&>select]:text-base md:[&>select]:text-sm"
                       aria-label="区号"
                       value={areaCode}
                       onChange={(e) => setAreaCode(e.target.value)}
@@ -357,6 +357,7 @@ export function DoubanLogin({ hasCallback }: DoubanLoginProps) {
                       ))}
                     </NativeSelect>
                     <Input
+                      className="h-10"
                       type="tel"
                       inputMode="numeric"
                       autoComplete="tel-national"
@@ -373,6 +374,7 @@ export function DoubanLogin({ hasCallback }: DoubanLoginProps) {
                     <span className="font-medium text-muted-foreground text-xs">图形验证码</span>
                     <div className="grid grid-cols-[1fr_auto] items-center gap-2">
                       <Input
+                        className="h-10"
                         type="text"
                         placeholder="请输入图中字符"
                         value={captchaSolution}
@@ -381,7 +383,7 @@ export function DoubanLogin({ hasCallback }: DoubanLoginProps) {
                       <img
                         src={imageCaptcha.url}
                         alt="图形验证码"
-                        className="h-8 rounded-md border border-border bg-muted object-contain"
+                        className="h-10 rounded-lg border border-border bg-muted object-contain"
                       />
                     </div>
                   </label>
@@ -391,6 +393,7 @@ export function DoubanLogin({ hasCallback }: DoubanLoginProps) {
                   <span className="font-medium text-muted-foreground text-xs">短信验证码</span>
                   <div className="grid grid-cols-[1fr_auto] gap-2">
                     <Input
+                      className="h-10"
                       type="text"
                       inputMode="numeric"
                       maxLength={8}
@@ -403,6 +406,7 @@ export function DoubanLogin({ hasCallback }: DoubanLoginProps) {
                     <Button
                       type="button"
                       variant="outline"
+                      className="h-10 px-3.5"
                       disabled={sendingCode || countdown > 0}
                       onClick={handleSendCode}
                     >
@@ -411,7 +415,7 @@ export function DoubanLogin({ hasCallback }: DoubanLoginProps) {
                   </div>
                 </label>
 
-                <Button type="submit" className="mt-1 w-full" disabled={submitting}>
+                <Button type="submit" className="mt-1 h-10 w-full" disabled={submitting}>
                   {submitting ? (
                     <>
                       <Spinner />
@@ -427,6 +431,7 @@ export function DoubanLogin({ hasCallback }: DoubanLoginProps) {
                 <label className="flex flex-col gap-1.5">
                   <span className="font-medium text-muted-foreground text-xs">邮箱 / 手机号</span>
                   <Input
+                    className="h-10"
                     type="text"
                     autoComplete="username"
                     placeholder="请输入豆瓣邮箱或手机号"
@@ -439,6 +444,7 @@ export function DoubanLogin({ hasCallback }: DoubanLoginProps) {
                 <label className="flex flex-col gap-1.5">
                   <span className="font-medium text-muted-foreground text-xs">密码</span>
                   <Input
+                    className="h-10"
                     type="password"
                     autoComplete="current-password"
                     placeholder="请输入登录密码"
@@ -448,7 +454,7 @@ export function DoubanLogin({ hasCallback }: DoubanLoginProps) {
                   />
                 </label>
 
-                <Button type="submit" className="mt-1 w-full" disabled={submitting}>
+                <Button type="submit" className="mt-1 h-10 w-full" disabled={submitting}>
                   {submitting ? (
                     <>
                       <Spinner />
@@ -462,7 +468,7 @@ export function DoubanLogin({ hasCallback }: DoubanLoginProps) {
             )}
 
             <p
-              className={`mt-3.5 min-h-5 text-center text-xs ${
+              className={`mt-4 min-h-5 text-center text-xs ${
                 status?.error ? "text-destructive" : "text-muted-foreground"
               }`}
               role="status"
@@ -476,7 +482,7 @@ export function DoubanLogin({ hasCallback }: DoubanLoginProps) {
           </p>
         )}
 
-        <footer className="mt-5 flex items-center justify-center gap-1.5 border-border border-t pt-4 text-muted-foreground text-xs">
+        <footer className="mt-6 flex items-center justify-center gap-1.5 text-muted-foreground text-xs">
           <Lock className="size-3.5" aria-hidden="true" />
           登录信息只保存在你的设备上
         </footer>
