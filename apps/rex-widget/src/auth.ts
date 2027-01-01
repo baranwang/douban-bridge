@@ -252,10 +252,12 @@ export async function setSyncedSeed(seed: string | null): Promise<void> {
 }
 
 export async function saveLoginSession(session: DoubanLoginSession, syncedSeed?: string): Promise<void> {
-  const existingInterest = await readStorage<Partial<StoredInterestMap>>(STORAGE_KEYS.interestMap);
-  if (existingInterest && existingInterest.userId !== session.userId) {
-    await removeStorage(STORAGE_KEYS.interestMap);
-  }
+  await enqueueInterestCacheOp(async () => {
+    const existingInterest = await readStorage<Partial<StoredInterestMap>>(STORAGE_KEYS.interestMap);
+    if (existingInterest && existingInterest.userId !== session.userId) {
+      await removeStorage(STORAGE_KEYS.interestMap);
+    }
+  });
   await writeStorage(STORAGE_KEYS.loginSession, session);
   await removeStorage(STORAGE_KEYS.loginExpired);
   if (syncedSeed !== undefined) {
@@ -269,7 +271,7 @@ export async function saveLoginSession(session: DoubanLoginSession, syncedSeed?:
 
 export async function clearLoginSession(expired = false): Promise<void> {
   await removeStorage(STORAGE_KEYS.loginSession);
-  await removeStorage(STORAGE_KEYS.interestMap);
+  await clearInterestStatusCache();
   if (expired) {
     await writeStorage(STORAGE_KEYS.loginExpired, true);
   } else {
@@ -327,24 +329,55 @@ export function needsProactiveRefresh(session: DoubanLoginSession, now = Date.no
 
 interface StoredInterestMap {
   userId: string;
-  statuses: Record<string, CachedInterestStatus>;
+  /** 按最近写入顺序排列的 [doubanId, status] 对，避免 JS 对象数字键按数值排序导致误淘汰 */
+  entries?: Array<[string, CachedInterestStatus]>;
+  /** 兼容旧版存储结构 */
+  statuses?: Record<string, CachedInterestStatus>;
 }
 
 function isInterestStatus(value: unknown): value is CachedInterestStatus {
   return value === "mark" || value === "doing" || value === "done";
 }
 
-export async function getInterestStatusMap(userId: string): Promise<Record<string, CachedInterestStatus>> {
-  if (!userId) return {};
+let interestCacheQueue: Promise<void> = Promise.resolve();
+
+function enqueueInterestCacheOp(task: () => Promise<void>): Promise<void> {
+  const next = interestCacheQueue.then(task, task);
+  interestCacheQueue = next.catch(() => {});
+  return next;
+}
+
+async function readOrderedInterestEntries(userId: string): Promise<Map<string, CachedInterestStatus>> {
+  const ordered = new Map<string, CachedInterestStatus>();
+  if (!userId) return ordered;
   const raw = await readStorage<Partial<StoredInterestMap>>(STORAGE_KEYS.interestMap);
-  if (!raw || typeof raw !== "object" || raw.userId !== userId || !raw.statuses || typeof raw.statuses !== "object") {
-    return {};
+  if (!raw || typeof raw !== "object" || raw.userId !== userId) {
+    return ordered;
   }
-  const result: Record<string, CachedInterestStatus> = {};
-  for (const [id, status] of Object.entries(raw.statuses)) {
-    if (isInterestStatus(status)) {
-      result[id] = status;
+  if (Array.isArray(raw.entries)) {
+    for (const pair of raw.entries) {
+      if (Array.isArray(pair) && typeof pair[0] === "string" && pair[0] && isInterestStatus(pair[1])) {
+        ordered.delete(pair[0]);
+        ordered.set(pair[0], pair[1]);
+      }
     }
+    return ordered;
+  }
+  if (raw.statuses && typeof raw.statuses === "object") {
+    for (const [id, status] of Object.entries(raw.statuses)) {
+      if (id && isInterestStatus(status)) {
+        ordered.set(id, status);
+      }
+    }
+  }
+  return ordered;
+}
+
+export async function getInterestStatusMap(userId: string): Promise<Record<string, CachedInterestStatus>> {
+  const ordered = await readOrderedInterestEntries(userId);
+  const result: Record<string, CachedInterestStatus> = {};
+  for (const [id, status] of ordered) {
+    result[id] = status;
   }
   return result;
 }
@@ -357,24 +390,30 @@ export async function updateInterestStatusMap(
   const entries = Object.entries(updates);
   if (entries.length === 0) return;
 
-  const map = await getInterestStatusMap(userId);
-  for (const [id, status] of entries) {
-    if (!id) continue;
-    delete map[id];
-    if (status) {
-      map[id] = status;
+  await enqueueInterestCacheOp(async () => {
+    const ordered = await readOrderedInterestEntries(userId);
+    for (const [id, status] of entries) {
+      if (!id) continue;
+      ordered.delete(id);
+      if (status) {
+        ordered.set(id, status);
+      }
     }
-  }
 
-  const keys = Object.keys(map);
-  if (keys.length > MAX_INTEREST_CACHE_ENTRIES) {
-    for (const staleKey of keys.slice(0, keys.length - MAX_INTEREST_CACHE_ENTRIES)) {
-      delete map[staleKey];
+    while (ordered.size > MAX_INTEREST_CACHE_ENTRIES) {
+      const oldestKey = ordered.keys().next().value;
+      if (oldestKey === undefined) break;
+      ordered.delete(oldestKey);
     }
-  }
-  await writeStorage(STORAGE_KEYS.interestMap, { userId, statuses: map } satisfies StoredInterestMap);
+    await writeStorage(STORAGE_KEYS.interestMap, {
+      userId,
+      entries: Array.from(ordered.entries()),
+    } satisfies StoredInterestMap);
+  });
 }
 
 export async function clearInterestStatusCache(): Promise<void> {
-  await removeStorage(STORAGE_KEYS.interestMap);
+  await enqueueInterestCacheOp(async () => {
+    await removeStorage(STORAGE_KEYS.interestMap);
+  });
 }

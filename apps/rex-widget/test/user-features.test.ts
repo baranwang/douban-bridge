@@ -626,4 +626,38 @@ describe("Frodo signed client, login, collections, and doulists", () => {
     const afterUnmark = await loadDefaultCatalog({ collectionId: "movie_top250", page: "1", sk: "", userId: "" });
     expect(afterUnmark[0]?.actions?.map((a) => a.id)).toEqual(["mark:movie:1292052", "done:movie:1292052"]);
   });
+
+  test("interest status cache evicts by recency (not numeric ID) and serializes concurrent updates", async () => {
+    const bulk: Record<string, "done"> = {};
+    for (let i = 0; i < 2000; i += 1) {
+      bulk[String(10_000_000 + i)] = "done";
+    }
+    await updateInterestStatusMap(SESSION.userId, bulk);
+    // Marking a smaller numeric ID (1292052) must evict the oldest entry (10000000), not 1292052
+    await updateInterestStatusMap(SESSION.userId, { "1292052": "mark" });
+    const afterEvict = await getInterestStatusMap(SESSION.userId);
+    expect(afterEvict["1292052"]).toBe("mark");
+    expect(afterEvict["10000000"]).toBeUndefined();
+    expect(Object.keys(afterEvict)).toHaveLength(2000);
+
+    // Concurrent read-modify-write updates must preserve both changes
+    Widget.storage.clear();
+    const origGet = Widget.storage.get;
+    const origSet = Widget.storage.set;
+    rs.spyOn(Widget.storage, "get").mockImplementation((async (key: string) => {
+      await new Promise((r) => setTimeout(r, 5));
+      return origGet(key);
+    }) as never);
+    rs.spyOn(Widget.storage, "set").mockImplementation(((key: string, val: unknown) => {
+      return origSet(key, val);
+    }) as never);
+
+    await Promise.all([
+      updateInterestStatusMap(SESSION.userId, { "111": "mark" }),
+      updateInterestStatusMap(SESSION.userId, { "222": "done" }),
+    ]);
+    rs.restoreAllMocks();
+    const merged = await getInterestStatusMap(SESSION.userId);
+    expect(merged).toEqual({ "111": "mark", "222": "done" });
+  });
 });
