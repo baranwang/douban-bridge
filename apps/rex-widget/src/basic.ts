@@ -1,10 +1,21 @@
 import { type CatalogQuery, catalogQuerySchema } from "@douban-bridge/contracts";
 import type { DoubanSubjectCollectionItem } from "@douban-bridge/contracts/douban";
 import { z } from "zod/v4";
+import { buildDoubanItemActions } from "./actions";
 import { resolveYearlyRankingId } from "./dynamic-options";
-import { fetchSubjectCollectionItems } from "./frodo";
+import { type DoubanInterestStatus, fetchSubjectCollectionItems } from "./frodo";
 
-export { fetchDoubanModules, fetchRecommendItems, fetchSearchItems, fetchSubjectCollectionInfo } from "./frodo";
+export {
+  fetchDoubanModules,
+  fetchDoulistPosts,
+  fetchRecommendItems,
+  fetchRelatedDoulists,
+  fetchSearchItems,
+  fetchSubjectCollectionInfo,
+  fetchUserDoulists,
+  fetchUserInterests,
+  fetchUserItemList,
+} from "./frodo";
 
 const tmdbSearchSchema = z.object({
   results: z.array(
@@ -72,7 +83,10 @@ export async function findBasicTmdb(source: BasicTmdbSource): Promise<BasicTmdbM
   }
 }
 
-export async function toVideoItem(item: DoubanSubjectCollectionItem): Promise<VideoItem> {
+export async function toVideoItem(
+  item: DoubanSubjectCollectionItem,
+  currentStatus?: DoubanInterestStatus,
+): Promise<VideoItem> {
   const match = await findBasicTmdb({
     type: item.type,
     title: item.title,
@@ -89,6 +103,7 @@ export async function toVideoItem(item: DoubanSubjectCollectionItem): Promise<Vi
     rating: item.rating?.value === undefined ? undefined : String(item.rating.value),
     posterPath: images.poster,
     backdropPath: images.background,
+    actions: buildDoubanItemActions(item.id, item.type, currentStatus),
   };
 }
 

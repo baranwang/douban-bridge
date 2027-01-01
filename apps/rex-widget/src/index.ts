@@ -8,14 +8,26 @@ import {
   YEARLY_RANKINGS,
   type YearlyRankingId,
 } from "@douban-bridge/contracts/collections";
-import { loadCatalog, loadRecommend, loadSearch as searchFromCloud } from "./cloud";
+import { handleCollectDoubanItem } from "./actions";
+import { clearLoginSession, DOUBAN_LOGIN_URL, getLoginSession, isLoginExpired, safeI18n } from "./auth";
 import {
+  loadCatalog,
+  loadMyCollections as loadMyCollectionsFromCloud,
+  loadMyDoulistItems,
+  loadRecommend,
+  loadSearch as searchFromCloud,
+} from "./cloud";
+import {
+  clearMyDoulistsCache,
+  fetchMyDoulistOptions,
   fetchSelectedCollectionOptions,
   fetchSubCollectionOptions,
   fetchYearlyRankingOptions,
+  resolveMyDoulistTarget,
   resolveSelectedCollectionId,
   resolveSubCollectionId,
 } from "./dynamic-options";
+import type { DoubanDoulistKind, DoubanInterestStatus } from "./frodo";
 
 const widgetVersion = (() => {
   if (process.env.NODE_ENV === "production") {
@@ -146,6 +158,67 @@ loadSearch = async (params) =>
     params.userId ?? "",
   );
 
+function normalizeInterestStatus(value?: string): DoubanInterestStatus {
+  if (value === "doing" || value === "done" || value === "mark") return value;
+  if (value === "do") return "doing";
+  if (value === "collect") return "done";
+  return "mark";
+}
+
+function normalizeCollectionType(value?: string): "all" | "movie" | "tv" {
+  if (value === "movie" || value === "tv") return value;
+  return "all";
+}
+
+function normalizeDoulistKind(value?: string): DoubanDoulistKind {
+  return value === "following" ? "following" : "created";
+}
+
+loadMyCollections = async (params) =>
+  loadMyCollectionsFromCloud(
+    normalizeInterestStatus(params.status),
+    normalizeCollectionType(params.type),
+    pageSkip(params.page),
+    (params.sk ?? "").trim(),
+    params.userId ?? "",
+  );
+
+loadMyDoulists = async (params) => fetchMyDoulistOptions(normalizeDoulistKind(params.kind));
+
+loadMyDoulistCatalog = async (params) => {
+  const session = await getLoginSession();
+  if (!session) {
+    const expired = await isLoginExpired();
+    throw new Error(safeI18n(expired ? "豆瓣登录已失效，请重新登录" : "请先在插件设置中登录豆瓣账号"));
+  }
+  const kind = normalizeDoulistKind(params.kind);
+  const target = await resolveMyDoulistTarget(kind, params.doulistId);
+  if (!target) return [];
+  return loadMyDoulistItems(target, pageSkip(params.page), (params.sk ?? "").trim(), params.userId ?? "");
+};
+
+refreshMyDoulists = async () => {
+  clearMyDoulistsCache();
+  return { message: safeI18n("已刷新豆列列表"), refresh: true };
+};
+
+loginDouban = async () => {
+  clearMyDoulistsCache();
+  await Widget.openWebView({ url: DOUBAN_LOGIN_URL, title: safeI18n("登录豆瓣") });
+};
+
+logoutDouban = async () => {
+  const session = await getLoginSession();
+  if (!session) {
+    return { message: safeI18n("当前未登录豆瓣账号") };
+  }
+  await clearLoginSession(false);
+  clearMyDoulistsCache();
+  return { message: safeI18n("已退出豆瓣登录"), refresh: true };
+};
+
+collectDoubanItem = async (params) => handleCollectDoubanItem(params);
+
 function enumOptions(items: { id: string; name: string }[]) {
   return items.map((item) => ({ title: item.name, value: item.id }));
 }
@@ -161,6 +234,11 @@ const i18n = {
     类型: "類型",
     电影: "電影",
     剧集: "劇集",
+    全部影视: "全部影視",
+    状态: "狀態",
+    想看: "想看",
+    在看: "在看",
+    看过: "看過",
     豆瓣榜单: "豆瓣排行榜",
     "豆瓣电影、剧集排行榜": "豆瓣電影、劇集排行榜",
     电影类型榜: "電影類型排行榜",
@@ -168,6 +246,27 @@ const i18n = {
     豆瓣年度评分最高电影: "豆瓣年度最高評分電影",
     豆瓣年度评分最高剧集: "豆瓣年度最高評分劇集",
     豆瓣精选榜单: "豆瓣精選排行榜",
+    我的收藏: "我的收藏",
+    我的豆列: "我的豆列",
+    豆列: "豆列",
+    我创建的: "我建立的",
+    我关注的: "我關注的",
+    刷新豆列: "重新整理豆列",
+    登录豆瓣: "登入豆瓣",
+    退出豆瓣登录: "登出豆瓣",
+    标为想看: "標為想看",
+    标为在看: "標為在看",
+    标为看过: "標為看過",
+    取消收藏: "取消收藏",
+    已标记为想看: "已標記為想看",
+    已标记为在看: "已標記為在看",
+    已标记为看过: "已標記為看過",
+    已取消收藏: "已取消收藏",
+    已刷新豆列列表: "已重新整理豆列清單",
+    当前未登录豆瓣账号: "目前未登入豆瓣帳號",
+    已退出豆瓣登录: "已登出豆瓣帳號",
+    请先在插件设置中登录豆瓣账号: "請先在插件設定中登入豆瓣帳號",
+    "豆瓣登录已失效，请重新登录": "豆瓣登入已失效，請重新登入",
     搜索: "搜尋",
     搜索关键词: "搜尋關鍵字",
     自定义标签: "自訂標籤",
@@ -182,6 +281,11 @@ const i18n = {
     类型: "Type",
     电影: "Movies",
     剧集: "TV Shows",
+    全部影视: "All Video",
+    状态: "Status",
+    想看: "Wish",
+    在看: "Watching",
+    看过: "Watched",
     豆瓣榜单: "Douban Charts",
     "豆瓣电影、剧集排行榜": "Douban movie and TV charts",
     电影类型榜: "Movies by Genre",
@@ -189,6 +293,27 @@ const i18n = {
     豆瓣年度评分最高电影: "Douban's Top-Rated Movies by Year",
     豆瓣年度评分最高剧集: "Douban's Top-Rated TV Shows by Year",
     豆瓣精选榜单: "Douban Featured Charts",
+    我的收藏: "My Collections",
+    我的豆列: "My Doulists",
+    豆列: "Doulist",
+    我创建的: "Created by Me",
+    我关注的: "Following",
+    刷新豆列: "Refresh Doulists",
+    登录豆瓣: "Sign in to Douban",
+    退出豆瓣登录: "Sign out of Douban",
+    标为想看: "Mark as Wish",
+    标为在看: "Mark as Watching",
+    标为看过: "Mark as Watched",
+    取消收藏: "Remove from Collection",
+    已标记为想看: "Marked as Wish",
+    已标记为在看: "Marked as Watching",
+    已标记为看过: "Marked as Watched",
+    已取消收藏: "Removed from Collection",
+    已刷新豆列列表: "Doulists refreshed",
+    当前未登录豆瓣账号: "Not signed in to Douban",
+    已退出豆瓣登录: "Signed out of Douban",
+    请先在插件设置中登录豆瓣账号: "Please sign in to Douban in widget settings first",
+    "豆瓣登录已失效，请重新登录": "Douban session expired, please sign in again",
     搜索: "Search",
     搜索关键词: "Search Query",
     自定义标签: "Custom Tag",
@@ -327,7 +452,7 @@ function yearlyModule(
 WidgetMetadata = {
   id: "douban.bridge",
   title: process.env.NODE_ENV === "production" ? "豆瓣榜单" : "豆瓣榜单 (测试)",
-  description: "豆瓣电影、剧集排行榜",
+  description: "豆瓣电影、剧集排行榜、我的收藏与我的豆列",
   author: "Baran",
   site: "https://douban-bridge.baran.wang/rex",
   version: widgetVersion,
@@ -340,6 +465,10 @@ WidgetMetadata = {
       title: "用户 ID",
       type: "userId",
     },
+  ],
+  globalActions: [
+    { id: "login", title: "登录豆瓣", functionName: "loginDouban" },
+    { id: "logout", title: "退出豆瓣登录", functionName: "logoutDouban" },
   ],
   i18n,
   modules: [
@@ -375,6 +504,66 @@ WidgetMetadata = {
           dynamicOptions: {
             functionName: "loadSelectedCollections",
             dependsOn: ["type"],
+          },
+        },
+        PAGE,
+      ],
+    },
+    {
+      id: "my_collections",
+      title: "我的收藏",
+      functionName: "loadMyCollections",
+      cacheDuration: 60,
+      params: [
+        {
+          name: "status",
+          title: "状态",
+          type: "enumeration",
+          value: "mark",
+          enumOptions: [
+            { title: "想看", value: "mark" },
+            { title: "在看", value: "doing" },
+            { title: "看过", value: "done" },
+          ],
+        },
+        {
+          name: "type",
+          title: "类型",
+          type: "enumeration",
+          value: "all",
+          enumOptions: [
+            { title: "全部影视", value: "all" },
+            { title: "电影", value: "movie" },
+            { title: "剧集", value: "tv" },
+          ],
+        },
+        PAGE,
+      ],
+    },
+    {
+      id: "my_doulists",
+      title: "我的豆列",
+      functionName: "loadMyDoulistCatalog",
+      cacheDuration: 120,
+      editActions: [{ id: "refresh_doulists", title: "刷新豆列", functionName: "refreshMyDoulists" }],
+      params: [
+        {
+          name: "kind",
+          title: "分类",
+          type: "enumeration",
+          value: "created",
+          enumOptions: [
+            { title: "我创建的", value: "created" },
+            { title: "我关注的", value: "following" },
+          ],
+        },
+        {
+          name: "doulistId",
+          title: "豆列",
+          type: "enumeration",
+          dynamicOptions: {
+            functionName: "loadMyDoulists",
+            dependsOn: ["kind"],
           },
         },
         PAGE,

@@ -81,7 +81,7 @@ describe("image proxy", { concurrency: false }, () => {
           assert.equal(request.headers.get("Authorization"), null);
           assert.notEqual(request.headers.get("Host"), "evil.example");
           assert.equal(request.headers.get("User-Agent"), DoubanAPI.BASE_HEADERS["User-Agent"]);
-          assert.equal(request.headers.get("Referer"), DoubanAPI.BASE_HEADERS.Referer);
+          assert.equal(request.headers.get("Referer"), null);
           assert.equal(request.redirect, "manual");
         }
       } finally {

@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHmac } from "node:crypto";
 import test from "node:test";
 import {
   DEFAULT_COLLECTION_IDS,
@@ -10,11 +11,25 @@ import {
   YEARLY_RANKINGS,
 } from "../src/collections";
 import {
+  doubanAuthTokenSchema,
+  doubanDoulistListSchema,
+  doubanDoulistPostsSchema,
   doubanRecommendSchema,
   doubanSearchSchema,
   doubanSubjectCollectionSchema,
   doubanSubjectDetailSchema,
+  doubanUserInterestsSchema,
+  doubanUserItemListSchema,
 } from "../src/douban";
+import {
+  buildFrodoSignedParams,
+  classifyFrodoError,
+  encodeFormBody,
+  FRODO_KEY,
+  FRODO_SECRET,
+  rfc3986Encode,
+  signFrodoRequest,
+} from "../src/frodo";
 import {
   imageProviderSchema,
   imageProvidersSchema,
@@ -229,4 +244,117 @@ test("douban subject detail keeps episodes_count", () => {
     episodes_count: "1",
   });
   assert.equal(parsed.episodes_count, 1);
+});
+
+test("Frodo pure-JS HMAC-SHA1 signing matches Node crypto for anonymous and authenticated requests", () => {
+  const ts = 1798646739;
+  const anon = signFrodoRequest({ method: "get", path: "/api/v2/user/149027265/", ts });
+  const expectedAnon = createHmac("sha1", FRODO_SECRET)
+    .update(`GET&${rfc3986Encode("/api/v2/user/149027265")}&${ts}`)
+    .digest("base64");
+  assert.equal(anon.sig, expectedAnon);
+
+  const authed = signFrodoRequest({
+    method: "POST",
+    path: "/service/auth2/token",
+    ts,
+    accessToken: "tok_abc123",
+  });
+  const expectedAuthed = createHmac("sha1", FRODO_SECRET)
+    .update(`POST&${rfc3986Encode("/service/auth2/token")}&tok_abc123&${ts}`)
+    .digest("base64");
+  assert.equal(authed.sig, expectedAuthed);
+
+  const signedParams = buildFrodoSignedParams({
+    method: "GET",
+    path: "/api/v2/movie/modules",
+    ts,
+    udid: "0123456789abcdef0123456789abcdef",
+    params: { start: 0, count: 20 },
+  });
+  assert.equal(signedParams.apikey, FRODO_KEY);
+  assert.equal(signedParams.alt, "json");
+  assert.equal(signedParams._ts, String(ts));
+  assert.equal(signedParams.udid, "0123456789abcdef0123456789abcdef");
+  assert.equal(signedParams.douban_udid, "0123456789abcdef0123456789abcdef");
+  assert.equal(encodeFormBody({ a: "1 2", b: "x&y" }), "a=1%202&b=x%26y");
+  assert.equal(classifyFrodoError(103), "refresh");
+  assert.equal(classifyFrodoError(106), "refresh");
+  assert.equal(classifyFrodoError(119), "relogin");
+  assert.equal(classifyFrodoError(123), "relogin");
+  assert.equal(classifyFrodoError(120), "password_mismatch");
+  assert.equal(classifyFrodoError(1007), "captcha");
+});
+
+test("new Frodo auth, collection, and doulist schemas parse live-shaped envelopes", () => {
+  const token = doubanAuthTokenSchema.parse({
+    access_token: "at_1",
+    refresh_token: "rt_1",
+    expires_in: 1798646739,
+    douban_user_id: 149027265,
+    douban_user_name: "Baran",
+  });
+  assert.equal(token.douban_user_id, "149027265");
+
+  const itemlist = doubanUserItemListSchema.parse({
+    itemlist: [
+      {
+        type: "movie",
+        status: "wish",
+        total: 1,
+        subjects: [{ id: "1292052", type: "movie", title: "肖申克的救赎", year: "1994" }],
+      },
+    ],
+  });
+  assert.equal(itemlist.itemlist[0]?.subjects[0]?.id, 1292052);
+
+  const interests = doubanUserInterestsSchema.parse({
+    start: 0,
+    count: 1,
+    total: 10,
+    interests: [
+      {
+        id: 1,
+        status: "mark",
+        subject: { id: "36640248", type: "tv", title: "美顺与长生", year: "2026" },
+      },
+      {
+        id: 2,
+        status: "done",
+        subject: { id: "999", type: "book", title: "三体" },
+      },
+    ],
+  });
+  assert.equal(interests.interests.length, 1);
+  assert.equal(interests.interests[0]?.subject.type, "tv");
+
+  const doulists = doubanDoulistListSchema.parse({
+    start: 0,
+    count: 2,
+    total: 2,
+    doulists: [
+      { id: "240962", type: "doulist", title: "高分电影", items_count: 648 },
+      {
+        id: "ECJUO3L7I",
+        type: "chart",
+        title: "美国悬疑片榜",
+        uri: "douban://douban.com/subject_collection/ECJUO3L7I",
+        items_count: 20,
+      },
+    ],
+  });
+  assert.equal(doulists.doulists[0]?.kind, "doulist");
+  assert.equal(doulists.doulists[1]?.kind, "collection");
+
+  const posts = doubanDoulistPostsSchema.parse({
+    start: 0,
+    count: 2,
+    total: 2,
+    items: [
+      { id: "p1", content: { subject: { id: "1292052", type: "movie", title: "肖申克的救赎" } } },
+      { id: "p2", content: { subject: { id: "1001", type: "book", title: "某本书" } } },
+    ],
+  });
+  assert.equal(posts.items.length, 1);
+  assert.equal(posts.items[0]?.id, 1292052);
 });

@@ -484,6 +484,59 @@ interface LoadSelectedCatalogReturnType extends Array<VideoItem> {
 declare let loadSelectedCatalog: (params: LoadSelectedCatalogParams) => LoadSelectedCatalogReturnType | Promise<LoadSelectedCatalogReturnType>;
 //#endregion selected_collections
 
+//#region my_collections
+/** Params of 我的收藏 */
+interface LoadMyCollectionsParams extends DoubanBridge.GlobalParams, VideoListParams {
+    /**
+     * 状态
+     * @default 'mark'
+     */
+    status: 'mark' | 'doing' | 'done';
+    /**
+     * 类型
+     * @default 'all'
+     */
+    type: 'all' | 'movie' | 'tv';
+    /**
+     * 页码
+     * @default '1'
+     */
+    page: string;
+}
+
+/** Return Type of 我的收藏 */
+interface LoadMyCollectionsReturnType extends Array<VideoItem> {
+}
+
+/** 我的收藏 */
+declare let loadMyCollections: (params: LoadMyCollectionsParams) => LoadMyCollectionsReturnType | Promise<LoadMyCollectionsReturnType>;
+//#endregion my_collections
+
+//#region my_doulists
+/** Params of 我的豆列 */
+interface LoadMyDoulistCatalogParams extends DoubanBridge.GlobalParams, VideoListParams {
+    /**
+     * 分类
+     * @default 'created'
+     */
+    kind: 'created' | 'following';
+    /** 豆列 */
+    doulistId: string;
+    /**
+     * 页码
+     * @default '1'
+     */
+    page: string;
+}
+
+/** Return Type of 我的豆列 */
+interface LoadMyDoulistCatalogReturnType extends Array<VideoItem> {
+}
+
+/** 我的豆列 */
+declare let loadMyDoulistCatalog: (params: LoadMyDoulistCatalogParams) => LoadMyDoulistCatalogReturnType | Promise<LoadMyDoulistCatalogReturnType>;
+//#endregion my_doulists
+
 //#region movie_recommend
 /** Params of 电影推荐 */
 interface LoadMovieRecommendCatalogParams extends DoubanBridge.GlobalParams, VideoListParams {
@@ -609,7 +662,27 @@ declare let loadTvYearlyRankings: (params: TvYearlyLoadYearlyCatalogParams) => A
 declare let loadSelectedCollections: (params: LoadSelectedCatalogParams) => Array<WidgetModuleParamOption> | Promise<Array<WidgetModuleParamOption>>;
 //#endregion dynamicOptions:loadSelectedCollections
 
+//#region dynamicOptions:loadMyDoulists
+/** Dynamic options loader: loadMyDoulists */
+declare let loadMyDoulists: (params: LoadMyDoulistCatalogParams) => Array<WidgetModuleParamOption> | Promise<Array<WidgetModuleParamOption>>;
+//#endregion dynamicOptions:loadMyDoulists
+
 //#region dynamicOptions:loadTvRecommendSubGenres
 /** Dynamic options loader: loadTvRecommendSubGenres */
 declare let loadTvRecommendSubGenres: (params: LoadTvRecommendCatalogParams) => Array<WidgetModuleParamOption> | Promise<Array<WidgetModuleParamOption>>;
 //#endregion dynamicOptions:loadTvRecommendSubGenres
+
+//#region editActions:refreshMyDoulists
+/** Edit action handler: refreshMyDoulists */
+declare let refreshMyDoulists: (params: LoadMyDoulistCatalogParams & WidgetEditActionParams) => WidgetActionResult | void | Promise<WidgetActionResult | void>;
+//#endregion editActions:refreshMyDoulists
+
+//#region globalActions:loginDouban
+/** Global action handler: loginDouban */
+declare let loginDouban: (params: DoubanBridge.GlobalParams & WidgetGlobalActionParams) => WidgetActionResult | void | Promise<WidgetActionResult | void>;
+//#endregion globalActions:loginDouban
+
+//#region globalActions:logoutDouban
+/** Global action handler: logoutDouban */
+declare let logoutDouban: (params: DoubanBridge.GlobalParams & WidgetGlobalActionParams) => WidgetActionResult | void | Promise<WidgetActionResult | void>;
+//#endregion globalActions:logoutDouban

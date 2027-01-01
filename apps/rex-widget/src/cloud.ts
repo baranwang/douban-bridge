@@ -1,7 +1,16 @@
 import type { BridgeItem, CatalogQuery } from "@douban-bridge/contracts";
-import { catalogResponseSchema } from "@douban-bridge/contracts";
+import { catalogQuerySchema, catalogResponseSchema } from "@douban-bridge/contracts";
 import type { DoubanSubjectCollectionItem } from "@douban-bridge/contracts/douban";
-import { fetchRecommendItems, fetchSearchItems, getBasicCatalog, toVideoItem as toBasicVideoItem } from "./basic";
+import { buildDoubanItemActions } from "./actions";
+import {
+  fetchDoulistPosts,
+  fetchRecommendItems,
+  fetchSearchItems,
+  fetchUserInterests,
+  getBasicCatalog,
+  toVideoItem as toBasicVideoItem,
+} from "./basic";
+import type { DoubanInterestStatus } from "./frodo";
 import { rexFetch } from "./http";
 
 const API_ORIGIN = "https://douban-bridge.baran.wang";
@@ -11,7 +20,7 @@ function hostImagePath(url?: string | null) {
   return url?.startsWith(TMDB_ORIGINAL) ? url.slice(TMDB_ORIGINAL.length) : (url ?? undefined);
 }
 
-function toVideoItem(item: BridgeItem): VideoItem {
+function toVideoItem(item: BridgeItem, currentStatus?: DoubanInterestStatus): VideoItem {
   return {
     id: String(item.tmdbId ?? item.imdbId ?? item.doubanId),
     type: item.tmdbId ? "tmdb" : item.imdbId ? "imdb" : "douban",
@@ -22,6 +31,7 @@ function toVideoItem(item: BridgeItem): VideoItem {
     rating: item.rating === undefined ? undefined : String(item.rating),
     releaseDate: item.year,
     genreTitle: item.genres?.filter(Boolean).join(", ") || undefined,
+    actions: buildDoubanItemActions(item.doubanId, item.mediaType, currentStatus),
   };
 }
 
@@ -43,7 +53,7 @@ export async function loadCatalog(query: CatalogQuery, sk: string, userId = ""):
         schema: catalogResponseSchema,
       });
       if (!response.data) throw new Error("Cloud unavailable");
-      return response.data.items.map(toVideoItem);
+      return response.data.items.map((item) => toVideoItem(item));
     } catch {
       /* 使用本次调用的基础模式 */
     }
@@ -51,7 +61,12 @@ export async function loadCatalog(query: CatalogQuery, sk: string, userId = ""):
   return await getBasicCatalog(query);
 }
 
-async function enrichItems(sources: DoubanSubjectCollectionItem[], sk: string, userId = ""): Promise<VideoItem[]> {
+async function enrichItems(
+  sources: DoubanSubjectCollectionItem[],
+  sk: string,
+  userId = "",
+  currentStatus?: DoubanInterestStatus,
+): Promise<VideoItem[]> {
   if (sources.length === 0) return [];
   if (sk) {
     try {
@@ -65,13 +80,15 @@ async function enrichItems(sources: DoubanSubjectCollectionItem[], sk: string, u
         },
       );
       if (!response.data) throw new Error("Cloud unavailable");
-      const matched = new Map(response.data.items.map((item) => [item.doubanId, toVideoItem(item)]));
-      return Promise.all(sources.map(async (item) => matched.get(item.id) ?? (await toBasicVideoItem(item))));
+      const matched = new Map(response.data.items.map((item) => [item.doubanId, toVideoItem(item, currentStatus)]));
+      return Promise.all(
+        sources.map(async (item) => matched.get(item.id) ?? (await toBasicVideoItem(item, currentStatus))),
+      );
     } catch {
       /* 使用本次调用的基础模式 */
     }
   }
-  return Promise.all(sources.map((item) => toBasicVideoItem(item)));
+  return Promise.all(sources.map((item) => toBasicVideoItem(item, currentStatus)));
 }
 
 export async function loadSearch(query: string, sk: string, userId = ""): Promise<VideoItem[]> {
@@ -87,4 +104,31 @@ export async function loadRecommend(
   userId = "",
 ): Promise<VideoItem[]> {
   return enrichItems(await fetchRecommendItems(type, tags, sort, skip), sk, userId);
+}
+
+export async function loadMyCollections(
+  status: DoubanInterestStatus,
+  mediaType: "all" | "movie" | "tv",
+  skip: number,
+  sk: string,
+  userId = "",
+): Promise<VideoItem[]> {
+  const result = await fetchUserInterests({ status, mediaType, skip, count: 20 });
+  const subjects = result.interests.map((entry) => entry.subject);
+  return enrichItems(subjects, sk, userId, status);
+}
+
+export type MyDoulistTarget = { kind: "doulist"; id: string } | { kind: "collection"; id: string };
+
+export async function loadMyDoulistItems(
+  target: MyDoulistTarget,
+  skip: number,
+  sk: string,
+  userId = "",
+): Promise<VideoItem[]> {
+  if (target.kind === "collection") {
+    return loadCatalog(catalogQuerySchema.parse({ collectionId: target.id, skip }), sk, userId);
+  }
+  const posts = await fetchDoulistPosts(target.id, skip, 20);
+  return enrichItems(posts.items, sk, userId);
 }

@@ -124,8 +124,18 @@ describe("compiled Rex bundle", () => {
     expect(typeof context.loadSubCollections).toBe("function");
     expect(typeof context.loadSelectedCollections).toBe("function");
     expect(typeof context.loadTvRecommendSubGenres).toBe("function");
+    expect(typeof context.loadMyCollections).toBe("function");
+    expect(typeof context.loadMyDoulists).toBe("function");
+    expect(typeof context.loadMyDoulistCatalog).toBe("function");
+    expect(typeof context.refreshMyDoulists).toBe("function");
+    expect(typeof context.loginDouban).toBe("function");
+    expect(typeof context.logoutDouban).toBe("function");
+    expect(typeof context.collectDoubanItem).toBe("function");
     expect(context.loadDetail).toBeUndefined();
     expect(metadata.search?.functionName).toBe("loadSearch");
+    expect(metadata.globalActions?.map((a) => a.functionName)).toEqual(["loginDouban", "logoutDouban"]);
+    expect(metadata.modules.some((m) => m.id === "my_collections")).toBe(true);
+    expect(metadata.modules.some((m) => m.id === "my_doulists")).toBe(true);
 
     const catalogIds = metadata.modules.filter((mod) => mod.functionName === "loadDefaultCatalog").map((mod) => mod.id);
     expect(catalogIds).toEqual(DEFAULT_CATALOG_IDS);

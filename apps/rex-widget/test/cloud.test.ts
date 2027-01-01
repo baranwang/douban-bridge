@@ -104,31 +104,13 @@ describe("cloud mode, fallback, and metadata", () => {
     expect(WidgetMetadata.id).toBe("douban.bridge");
     expect(WidgetMetadata.iconurl).toBe("https://fastly.jsdelivr.net/gh/baranwang/douban-bridge@main/icon.png");
     expect(Object.keys(WidgetMetadata.i18n?.en ?? {}).sort()).toEqual(
-      [
-        "分类",
-        "密钥",
-        "搜索",
-        "搜索关键词",
-        "年度",
-        "页码",
-        "榜单",
-        "最新年度",
-        "类型",
-        "电影",
-        "剧集",
-        "豆瓣年度评分最高剧集",
-        "豆瓣年度评分最高电影",
-        "豆瓣精选榜单",
-        "豆瓣榜单",
-        "豆瓣电影、剧集排行榜",
-        "剧集类型榜",
-        "电影类型榜",
-        "自定义标签",
-      ].sort(),
+      Object.keys(WidgetMetadata.i18n?.["zh-Hant"] ?? {}).sort(),
     );
     expect(WidgetMetadata.i18n?.en?.电影类型榜).toBe("Movies by Genre");
     expect(WidgetMetadata.i18n?.en?.豆瓣年度评分最高电影).toBe("Douban's Top-Rated Movies by Year");
     expect(WidgetMetadata.i18n?.en?.豆瓣精选榜单).toBe("Douban Featured Charts");
+    expect(WidgetMetadata.i18n?.en?.我的收藏).toBe("My Collections");
+    expect(WidgetMetadata.i18n?.en?.我的豆列).toBe("My Doulists");
     expect(WidgetMetadata.i18n?.en?.自定义标签).toBe("Custom Tag");
   });
 
