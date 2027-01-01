@@ -26,6 +26,22 @@ export const doubanSubjectCollectionInfoSchema = z.object({
     .catch(() => []),
 });
 
+function normalizeInterestStatus(raw?: string | null): "mark" | "doing" | "done" | undefined {
+  switch (raw) {
+    case "mark":
+    case "wish":
+      return "mark";
+    case "doing":
+    case "do":
+      return "doing";
+    case "done":
+    case "collect":
+      return "done";
+    default:
+      return undefined;
+  }
+}
+
 const doubanSubjectCollectionItemSchema = z
   .object({
     id: z.coerce.number(),
@@ -54,6 +70,11 @@ const doubanSubjectCollectionItemSchema = z
         value: z.coerce.number().nullish(),
       })
       .nullish(),
+    interest: z
+      .object({
+        status: z.string().nullish(),
+      })
+      .nullish(),
     url: z.string().nullish(),
     release_date: z.string().nullish(),
   })
@@ -62,6 +83,7 @@ const doubanSubjectCollectionItemSchema = z
     cover: v.cover?.url ?? v.cover_url ?? v.pic?.large ?? v.pic?.normal,
     year: v.year ?? v.card_subtitle?.split("/")?.[0].trim(),
     description: v.description || (typeof v.comment === "string" ? v.comment : undefined),
+    interestStatus: normalizeInterestStatus(v.interest?.status),
   }));
 
 export type DoubanSubjectCollectionItem = z.output<typeof doubanSubjectCollectionItemSchema>;
@@ -169,23 +191,35 @@ export const doubanModulesSchema = z.object({
   ),
 });
 
-export const doubanSearchSchema = z.object({
-  items: z
-    .array(
-      z.unknown().transform((raw) => {
-        if (!raw || typeof raw !== "object") return null;
-        const item = raw as { layout?: unknown; target_type?: unknown; target?: unknown };
-        if (item.layout !== "subject" || (item.target_type !== "movie" && item.target_type !== "tv")) return null;
-        const result = doubanSubjectCollectionItemSchema.safeParse({
-          ...(item.target && typeof item.target === "object" ? item.target : {}),
-          type: item.target_type,
-        });
-        return result.success ? result.data : null;
-      }),
-    )
-    .transform((v) => v.filter((v) => v !== null)),
-  total: z.number().optional(),
+const doubanSearchRawItemSchema = z.unknown().transform((raw) => {
+  if (!raw || typeof raw !== "object") return null;
+  const item = raw as { layout?: unknown; target_type?: unknown; target?: unknown };
+  if (item.layout !== "subject" || (item.target_type !== "movie" && item.target_type !== "tv")) return null;
+  const result = doubanSubjectCollectionItemSchema.safeParse({
+    ...(item.target && typeof item.target === "object" ? item.target : {}),
+    type: item.target_type,
+  });
+  return result.success ? result.data : null;
 });
+
+export const doubanSearchSchema = z
+  .object({
+    items: z.array(doubanSearchRawItemSchema).optional(),
+    total: z.number().optional(),
+    subjects: z
+      .object({
+        items: z.array(doubanSearchRawItemSchema).optional(),
+        total: z.number().optional(),
+      })
+      .nullish(),
+  })
+  .transform((v) => {
+    const rawItems = v.subjects?.items ?? v.items ?? [];
+    return {
+      items: rawItems.filter((item): item is DoubanSubjectCollectionItem => item !== null),
+      total: v.subjects?.total ?? v.total,
+    };
+  });
 
 export const doubanRecommendSchema = z.object({
   items: z

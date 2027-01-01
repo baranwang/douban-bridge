@@ -24,11 +24,13 @@ export function parseDoubanActionId(actionId: string): ParsedDoubanAction | null
 export function buildDoubanItemActions(
   doubanId: number | string,
   mediaType: "movie" | "tv",
-  currentStatus?: DoubanInterestStatus,
-): WidgetAction[] {
+  options?: { loggedIn?: boolean; currentStatus?: DoubanInterestStatus },
+): WidgetAction[] | undefined {
+  if (!options?.loggedIn) return undefined;
   const idStr = String(doubanId).trim();
-  if (!/^\d+$/.test(idStr)) return [];
+  if (!/^\d+$/.test(idStr)) return undefined;
 
+  const currentStatus = options.currentStatus;
   const actions: WidgetAction[] = [];
   const push = (action: DoubanCollectAction, label: string) => {
     actions.push({
@@ -47,7 +49,9 @@ export function buildDoubanItemActions(
   if (currentStatus !== "done") {
     push("done", "标为看过");
   }
-  push("unmark", "取消收藏");
+  if (currentStatus) {
+    push("unmark", "取消收藏");
+  }
   return actions;
 }
 

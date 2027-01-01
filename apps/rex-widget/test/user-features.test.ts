@@ -5,11 +5,16 @@ import { buildDoubanItemActions, handleCollectDoubanItem } from "../src/actions"
 import {
   clearMemoryDeviceId,
   DOUBAN_LOGIN_URL,
+  DOUBAN_SESSION_GLOBAL_PARAM,
   type DoubanLoginSession,
+  getInterestStatusMap,
   getLoginSession,
+  isLoggedOutMarker,
   isLoginExpired,
   saveLoginSession,
+  serializeLoginSession,
   TOKEN_REFRESH_INTERVAL_MS,
+  updateInterestStatusMap,
 } from "../src/auth";
 import { clearDynamicOptionsCache } from "../src/dynamic-options";
 import { fetchSubjectCollectionItems, refreshDoubanSession } from "../src/frodo";
@@ -73,17 +78,212 @@ describe("Frodo signed client, login, collections, and doulists", () => {
     expect(capturedHeaders?.Referer).toBeUndefined();
   });
 
-  test("loginDouban opens unified auth WebView and logoutDouban clears session", async () => {
-    const openSpy = rs.spyOn(Widget, "openWebView").mockResolvedValue(undefined);
-    await loginDouban({ moduleId: "douban.bridge", actionId: "login", sk: "", userId: "" });
-    expect(openSpy).toHaveBeenCalledWith({ url: DOUBAN_LOGIN_URL, title: "登录豆瓣" });
+  test("loginDouban returns callbackAction openUrl, saves session to storage & globalParams on callback, and logoutDouban syncs logout marker", async () => {
+    const openRes = await loginDouban({ moduleId: "douban.bridge", actionId: "login", sk: "", userId: "" });
+    expect(openRes).toEqual({
+      openUrl: DOUBAN_LOGIN_URL,
+      title: "登录豆瓣",
+      callbackAction: "login",
+    });
 
-    const whenLoggedOut = await logoutDouban({ moduleId: "douban.bridge", actionId: "logout", sk: "", userId: "" });
+    const badCb = await loginDouban({
+      moduleId: "douban.bridge",
+      actionId: "login",
+      callbackUrl: "rex://module-callback?id=douban.bridge&action=login",
+      session: "{invalid",
+      sk: "",
+      userId: "",
+    });
+    expect(badCb?.message).toContain("无效");
+    expect(badCb?.globalParams).toBeUndefined();
+    expect(await getLoginSession()).toBeNull();
+
+    const serialized = serializeLoginSession(SESSION);
+    const cbRes = await loginDouban({
+      moduleId: "douban.bridge",
+      actionId: "login",
+      callbackUrl: `rex://module-callback?id=douban.bridge&action=login&session=${encodeURIComponent(serialized)}`,
+      session: serialized,
+      sk: "",
+      userId: "",
+    });
+    expect(cbRes?.refresh).toBe(true);
+    expect(cbRes?.globalParams?.[DOUBAN_SESSION_GLOBAL_PARAM]).toBe(serialized);
+    expect(cbRes?.message).toContain(SESSION.userName);
+    expect(await getLoginSession()).toEqual(SESSION);
+
+    const logoutRes = await logoutDouban({
+      moduleId: "douban.bridge",
+      actionId: "logout",
+      sk: "",
+      userId: "",
+      doubanSession: serialized,
+    });
+    expect(logoutRes?.refresh).toBe(true);
+    const logoutMarker = logoutRes?.globalParams?.[DOUBAN_SESSION_GLOBAL_PARAM] ?? "";
+    expect(isLoggedOutMarker(logoutMarker)).toBe(true);
+    expect(await getLoginSession()).toBeNull();
+
+    const whenLoggedOut = await logoutDouban({
+      moduleId: "douban.bridge",
+      actionId: "logout",
+      sk: "",
+      userId: "",
+      doubanSession: logoutMarker,
+    });
     expect(whenLoggedOut?.message).toContain("未登录");
+  });
 
+  test("cross-device globalParams syncs login to TV, preserves local auto-refresh, ignores stale dead seed, and propagates remote logout", async () => {
+    const seed1 = serializeLoginSession(SESSION);
+
+    // 1) Fresh TV device with empty Widget.storage receives Phone's doubanSession via globalParams
+    let authUsed = "";
+    rs.spyOn(Widget.http, "get").mockImplementation(async (_url, opts) => {
+      authUsed = opts?.headers?.Authorization ?? "";
+      return { statusCode: 200, headers: {}, data: { start: 0, count: 20, total: 0, interests: [] } } as never;
+    });
+
+    await loadMyCollections({
+      status: "mark",
+      type: "all",
+      page: "1",
+      sk: "",
+      userId: "",
+      doubanSession: seed1,
+    });
+    expect(authUsed).toBe(`Bearer ${SESSION.accessToken}`);
+    expect((await getLoginSession())?.accessToken).toBe(SESSION.accessToken);
+
+    // 2) Local background refresh updates Widget.storage; same old seed1 in globalParams must NOT overwrite it
+    const locallyRefreshed: DoubanLoginSession = {
+      ...SESSION,
+      accessToken: "tok_tv_local_refreshed",
+      refreshToken: "ref_tv_local_refreshed",
+      refreshedAt: Date.now(),
+    };
+    await saveLoginSession(locallyRefreshed);
+    await loadMyCollections({
+      status: "mark",
+      type: "all",
+      page: "1",
+      sk: "",
+      userId: "",
+      doubanSession: seed1,
+    });
+    expect(authUsed).toBe("Bearer tok_tv_local_refreshed");
+    expect((await getLoginSession())?.accessToken).toBe("tok_tv_local_refreshed");
+
+    // 3) Local token expires (code 106 -> 119): TV must NOT resurrect stale seed1 on next load
+    rs.restoreAllMocks();
+    rs.spyOn(Widget.http, "get").mockResolvedValue({
+      statusCode: 200,
+      headers: {},
+      data: { code: 106, msg: "access_token_has_expired" },
+    } as never);
+    rs.spyOn(Widget.http, "post").mockResolvedValue({
+      statusCode: 200,
+      headers: {},
+      data: { code: 119, msg: "invalid_refresh_token" },
+    } as never);
+
+    await expect(
+      loadMyCollections({ status: "mark", type: "all", page: "1", sk: "", userId: "", doubanSession: seed1 }),
+    ).rejects.toThrow("失效");
+    expect(await getLoginSession()).toBeNull();
+    expect(await isLoginExpired()).toBe(true);
+
+    // Calling again with the SAME dead seed1 stays expired instead of looping
+    await expect(
+      loadMyCollections({ status: "mark", type: "all", page: "1", sk: "", userId: "", doubanSession: seed1 }),
+    ).rejects.toThrow("失效");
+    expect(await getLoginSession()).toBeNull();
+
+    // 4) Phone re-logs in as another account -> TV receives seed2, recovers, and clears old user's interest cache
+    await updateInterestStatusMap(SESSION.userId, { "1292052": "mark" });
+    const session2: DoubanLoginSession = {
+      ...SESSION,
+      accessToken: "tok_account_2",
+      refreshToken: "ref_account_2",
+      userId: "888777666",
+      userName: "SecondUser",
+    };
+    const seed2 = serializeLoginSession(session2);
+    rs.restoreAllMocks();
+    rs.spyOn(Widget.http, "get").mockImplementation(async (_url, opts) => {
+      authUsed = opts?.headers?.Authorization ?? "";
+      return { statusCode: 200, headers: {}, data: { start: 0, count: 20, total: 0, interests: [] } } as never;
+    });
+
+    await loadMyCollections({ status: "mark", type: "all", page: "1", sk: "", userId: "", doubanSession: seed2 });
+    expect(authUsed).toBe("Bearer tok_account_2");
+    expect((await getLoginSession())?.userId).toBe("888777666");
+    expect(await isLoginExpired()).toBe(false);
+    expect(await getInterestStatusMap(SESSION.userId)).toEqual({});
+
+    // 5) Phone logs out -> TV receives logout marker -> TV clears local session
+    const logoutRes = await logoutDouban({
+      moduleId: "douban.bridge",
+      actionId: "logout",
+      sk: "",
+      userId: "",
+      doubanSession: seed2,
+    });
+    const marker = logoutRes?.globalParams?.[DOUBAN_SESSION_GLOBAL_PARAM] ?? "";
+    // Restore TV state to before logout, then sync marker
+    await saveLoginSession(session2, seed2);
+    await expect(
+      loadMyCollections({ status: "mark", type: "all", page: "1", sk: "", userId: "", doubanSession: marker }),
+    ).rejects.toThrow("请先在插件设置中登录豆瓣账号");
+    expect(await getLoginSession()).toBeNull();
+  });
+
+  test("refreshDoubanLogin refreshes token and writes new session back to globalParams, and preserves legacy 0.9.0 storage", async () => {
+    // Legacy 0.9.0 local session without syncedSeed is preserved when doubanSession is undefined or empty
     await saveLoginSession(SESSION);
-    const whenLoggedIn = await logoutDouban({ moduleId: "douban.bridge", actionId: "logout", sk: "", userId: "" });
-    expect(whenLoggedIn?.refresh).toBe(true);
+    rs.spyOn(Widget.http, "post").mockResolvedValue({
+      statusCode: 200,
+      headers: {},
+      data: {
+        access_token: "tok_manual_refresh",
+        refresh_token: "ref_manual_refresh",
+        expires_in: 7776000,
+        douban_user_id: SESSION.userId,
+        douban_user_name: SESSION.userName,
+      },
+    } as never);
+
+    const res = await refreshDoubanLogin({
+      moduleId: "douban.bridge",
+      actionId: "refreshLogin",
+      sk: "",
+      userId: "",
+      doubanSession: "",
+    });
+    expect(res?.refresh).toBe(true);
+    expect(res?.message).toContain("同步");
+    const syncedRaw = res?.globalParams?.[DOUBAN_SESSION_GLOBAL_PARAM];
+    expect(syncedRaw).toBeTruthy();
+    expect(JSON.parse(syncedRaw ?? "{}").accessToken).toBe("tok_manual_refresh");
+    expect((await getLoginSession())?.accessToken).toBe("tok_manual_refresh");
+
+    // When manual refresh hits code 119, local session is cleared and logout marker is pushed to globalParams
+    rs.restoreAllMocks();
+    rs.spyOn(Widget.http, "post").mockResolvedValue({
+      statusCode: 200,
+      headers: {},
+      data: { code: 119, msg: "invalid_refresh_token" },
+    } as never);
+
+    const failed = await refreshDoubanLogin({
+      moduleId: "douban.bridge",
+      actionId: "refreshLogin",
+      sk: "",
+      userId: "",
+      doubanSession: syncedRaw,
+    });
+    expect(failed?.message).toContain("失效");
+    expect(isLoggedOutMarker(failed?.globalParams?.[DOUBAN_SESSION_GLOBAL_PARAM] ?? "")).toBe(true);
     expect(await getLoginSession()).toBeNull();
   });
 
@@ -368,17 +568,96 @@ describe("Frodo signed client, login, collections, and doulists", () => {
     expect(await isLoginExpired()).toBe(false);
   });
 
-  test("buildDoubanItemActions builds movie and tv action lists", () => {
-    expect(buildDoubanItemActions(1292052, "movie").map((a) => a.id)).toEqual([
+  test("buildDoubanItemActions hides actions when logged out and only shows unmark when collected", () => {
+    expect(buildDoubanItemActions(1292052, "movie", { loggedIn: false })).toBeUndefined();
+    expect(buildDoubanItemActions(1292052, "movie")).toBeUndefined();
+
+    // Logged in, not collected: no unmark action
+    expect(buildDoubanItemActions(1292052, "movie", { loggedIn: true })?.map((a) => a.id)).toEqual([
       "mark:movie:1292052",
       "done:movie:1292052",
-      "unmark:movie:1292052",
     ]);
-    expect(buildDoubanItemActions(36640248, "tv").map((a) => a.id)).toEqual([
+    expect(buildDoubanItemActions(36640248, "tv", { loggedIn: true })?.map((a) => a.id)).toEqual([
       "mark:tv:36640248",
       "doing:tv:36640248",
       "done:tv:36640248",
-      "unmark:tv:36640248",
     ]);
+
+    // Logged in, already collected: mutually exclusive states + unmark
+    expect(
+      buildDoubanItemActions(1292052, "movie", { loggedIn: true, currentStatus: "mark" })?.map((a) => a.id),
+    ).toEqual(["done:movie:1292052", "unmark:movie:1292052"]);
+    expect(
+      buildDoubanItemActions(1292052, "movie", { loggedIn: true, currentStatus: "done" })?.map((a) => a.id),
+    ).toEqual(["mark:movie:1292052", "unmark:movie:1292052"]);
+    expect(
+      buildDoubanItemActions(36640248, "tv", { loggedIn: true, currentStatus: "doing" })?.map((a) => a.id),
+    ).toEqual(["mark:tv:36640248", "done:tv:36640248", "unmark:tv:36640248"]);
+  });
+
+  test("local interest cache syncs after mark/unmark and reflects in subsequent catalog actions", async () => {
+    await saveLoginSession(SESSION);
+    rs.spyOn(Widget.http, "post").mockResolvedValue({
+      statusCode: 200,
+      headers: {},
+      data: { status: "mark" },
+    } as never);
+    rs.spyOn(Widget.http, "get").mockResolvedValue({
+      statusCode: 200,
+      headers: {},
+      data: {
+        subject_collection_items: [
+          { id: 1292052, type: "movie", title: "肖申克的救赎", year: "1994" },
+          { id: 1291546, type: "movie", title: "霸王别姬", year: "1993", interest: { status: "done" } },
+        ],
+        total: 2,
+      },
+    } as never);
+    rs.spyOn(Widget.tmdb, "get").mockRejectedValue(new Error("skip"));
+
+    // Mark 1292052 as wish -> cached locally
+    await collectDoubanItem({ actionId: "mark:movie:1292052", itemId: "1292052", sk: "", userId: "" });
+    const items = await loadDefaultCatalog({ collectionId: "movie_top250", page: "1", sk: "", userId: "" });
+    expect(items[0]?.actions?.map((a) => a.id)).toEqual(["done:movie:1292052", "unmark:movie:1292052"]);
+    expect(items[1]?.actions?.map((a) => a.id)).toEqual(["mark:movie:1291546", "unmark:movie:1291546"]);
+
+    // Unmark 1292052 -> removed from cache -> unmark disappears
+    await collectDoubanItem({ actionId: "unmark:movie:1292052", itemId: "1292052", sk: "", userId: "" });
+    const afterUnmark = await loadDefaultCatalog({ collectionId: "movie_top250", page: "1", sk: "", userId: "" });
+    expect(afterUnmark[0]?.actions?.map((a) => a.id)).toEqual(["mark:movie:1292052", "done:movie:1292052"]);
+  });
+
+  test("interest status cache evicts by recency (not numeric ID) and serializes concurrent updates", async () => {
+    const bulk: Record<string, "done"> = {};
+    for (let i = 0; i < 2000; i += 1) {
+      bulk[String(10_000_000 + i)] = "done";
+    }
+    await updateInterestStatusMap(SESSION.userId, bulk);
+    // Marking a smaller numeric ID (1292052) must evict the oldest entry (10000000), not 1292052
+    await updateInterestStatusMap(SESSION.userId, { "1292052": "mark" });
+    const afterEvict = await getInterestStatusMap(SESSION.userId);
+    expect(afterEvict["1292052"]).toBe("mark");
+    expect(afterEvict["10000000"]).toBeUndefined();
+    expect(Object.keys(afterEvict)).toHaveLength(2000);
+
+    // Concurrent read-modify-write updates must preserve both changes
+    Widget.storage.clear();
+    const origGet = Widget.storage.get;
+    const origSet = Widget.storage.set;
+    rs.spyOn(Widget.storage, "get").mockImplementation((async (key: string) => {
+      await new Promise((r) => setTimeout(r, 5));
+      return origGet(key);
+    }) as never);
+    rs.spyOn(Widget.storage, "set").mockImplementation(((key: string, val: unknown) => {
+      return origSet(key, val);
+    }) as never);
+
+    await Promise.all([
+      updateInterestStatusMap(SESSION.userId, { "111": "mark" }),
+      updateInterestStatusMap(SESSION.userId, { "222": "done" }),
+    ]);
+    rs.restoreAllMocks();
+    const merged = await getInterestStatusMap(SESSION.userId);
+    expect(merged).toEqual({ "111": "mark", "222": "done" });
   });
 });

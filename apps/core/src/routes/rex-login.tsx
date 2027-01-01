@@ -9,11 +9,18 @@ import {
   requestPhoneCode,
   verifyPhoneCode,
 } from "@/libs/douban-auth";
-import { buildRexKvRedirect, parseRexKvCallback } from "@/libs/rex-callback";
+import { buildRexKvRedirect, type ParsedRexCallback, parseRexCallback } from "@/libs/rex-callback";
 import { webRenderer } from "@/routes/web-renderer";
 
-/** 插件读取豆瓣登录会话的 Widget.storage 键，与 apps/rex-widget 保持一致 */
+/** 旧版插件（module-kv）读取豆瓣登录会话的 Widget.storage 键 */
 export const DOUBAN_LOGIN_SESSION_KEY = "douban:loginSession";
+/** 新版插件（module-callback）回传给 globalAction 的 query 参数名 */
+export const DOUBAN_CALLBACK_SESSION_PARAM = "session";
+
+function buildSessionRedirect(callback: ParsedRexCallback, session: unknown): string {
+  const paramKey = callback.kind === "action" ? DOUBAN_CALLBACK_SESSION_PARAM : DOUBAN_LOGIN_SESSION_KEY;
+  return buildRexKvRedirect(callback.url, { [paramKey]: JSON.stringify(session) });
+}
 
 const AREA_CODE = /^\+\d{1,4}$/;
 const PHONE_NUMBER = /^\d{5,15}$/;
@@ -30,6 +37,8 @@ interface JsonBody {
   ticket?: unknown;
   randstr?: unknown;
   tcAppId?: unknown;
+  captchaId?: unknown;
+  captchaSolution?: unknown;
   refreshToken?: unknown;
   callback?: unknown;
 }
@@ -69,7 +78,7 @@ rexLoginRoute.onError((error, c) => {
 
 rexLoginRoute.get("/", webRenderer, (c) => {
   const props: DoubanLoginProps = {
-    hasCallback: parseRexKvCallback(c.req.query("callback")) !== null,
+    hasCallback: parseRexCallback(c.req.query("callback")) !== null,
   };
   return c.render(
     <>
@@ -90,7 +99,7 @@ rexLoginRoute.get("/", webRenderer, (c) => {
 
 rexLoginRoute.post("/api/password", async (c) => {
   const body = await c.req.json<JsonBody>().catch(() => ({}) as JsonBody);
-  const callback = parseRexKvCallback(str(body.callback));
+  const callback = parseRexCallback(str(body.callback));
   if (!callback) {
     return c.json({ error: "缺少有效的 Rex 回调地址" }, 400);
   }
@@ -102,7 +111,7 @@ rexLoginRoute.post("/api/password", async (c) => {
   const session = await loginWithPassword({ username, password, udid: validUdid(body.udid) });
   return c.json({
     status: "success",
-    redirect: buildRexKvRedirect(callback, { [DOUBAN_LOGIN_SESSION_KEY]: JSON.stringify(session) }),
+    redirect: buildSessionRedirect(callback, session),
   });
 });
 
@@ -123,13 +132,15 @@ rexLoginRoute.post("/api/phone/code", async (c) => {
     ticket: str(body.ticket) || undefined,
     randstr: str(body.randstr) || undefined,
     tcAppId: str(body.tcAppId) || undefined,
+    captchaId: str(body.captchaId) || undefined,
+    captchaSolution: str(body.captchaSolution) || undefined,
   });
   return c.json(result);
 });
 
 rexLoginRoute.post("/api/phone/verify", async (c) => {
   const body = await c.req.json<JsonBody>().catch(() => ({}) as JsonBody);
-  const callback = parseRexKvCallback(str(body.callback));
+  const callback = parseRexCallback(str(body.callback));
   if (!callback) {
     return c.json({ error: "缺少有效的 Rex 回调地址" }, 400);
   }
@@ -153,7 +164,7 @@ rexLoginRoute.post("/api/phone/verify", async (c) => {
   });
   return c.json({
     status: "success",
-    redirect: buildRexKvRedirect(callback, { [DOUBAN_LOGIN_SESSION_KEY]: JSON.stringify(session) }),
+    redirect: buildSessionRedirect(callback, session),
   });
 });
 

@@ -129,11 +129,17 @@ describe("compiled Rex bundle", () => {
     expect(typeof context.loadMyDoulistCatalog).toBe("function");
     expect(typeof context.refreshMyDoulists).toBe("function");
     expect(typeof context.loginDouban).toBe("function");
+    expect(typeof context.refreshDoubanLogin).toBe("function");
     expect(typeof context.logoutDouban).toBe("function");
     expect(typeof context.collectDoubanItem).toBe("function");
     expect(context.loadDetail).toBeUndefined();
     expect(metadata.search?.functionName).toBe("loadSearch");
-    expect(metadata.globalActions?.map((a) => a.functionName)).toEqual(["loginDouban", "logoutDouban"]);
+    expect(metadata.globalActions?.map((a) => a.functionName)).toEqual([
+      "loginDouban",
+      "refreshDoubanLogin",
+      "logoutDouban",
+    ]);
+    expect(metadata.globalParams?.some((p) => p.name === "doubanSession" && p.belongTo)).toBe(true);
     expect(metadata.modules.some((m) => m.id === "my_collections")).toBe(true);
     expect(metadata.modules.some((m) => m.id === "my_doulists")).toBe(true);
 

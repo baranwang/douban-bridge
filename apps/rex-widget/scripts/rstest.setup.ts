@@ -43,6 +43,7 @@ const widgetGlobals = [
   "loadMyDoulistCatalog",
   "refreshMyDoulists",
   "loginDouban",
+  "refreshDoubanLogin",
   "logoutDouban",
   "collectDoubanItem",
 ];

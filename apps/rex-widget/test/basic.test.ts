@@ -188,28 +188,30 @@ describe("basic Douban source", () => {
     expect(subcollection.some((url) => url.includes("for_mobile=1"))).toBe(false);
   });
 
-  test("basic search hits frodo weixin and keeps movie/tv subjects", async () => {
+  test("basic search hits frodo search/subjects and keeps movie/tv subjects", async () => {
     const searchData = {
-      items: [
-        { layout: "doulist_cards", target_type: "doulist_cards" },
-        {
-          layout: "subject",
-          target_type: "movie",
-          target: {
-            id: "1291546",
-            title: "肖申克的救赎",
-            year: "1994",
-            cover_url: "https://img1.doubanio.com/test.jpg",
-            rating: { value: 9.7 },
+      subjects: {
+        items: [
+          { layout: "chart", target_type: "chart" },
+          {
+            layout: "subject",
+            target_type: "movie",
+            target: {
+              id: "1291546",
+              title: "肖申克的救赎",
+              year: "1994",
+              cover_url: "https://img1.doubanio.com/test.jpg",
+              rating: { value: 9.7 },
+            },
           },
-        },
-        {
-          layout: "subject",
-          target_type: "book",
-          target: { id: "1001", title: "一本书" },
-        },
-      ],
-      total: 2,
+          {
+            layout: "subject",
+            target_type: "book",
+            target: { id: "1001", title: "一本书" },
+          },
+        ],
+        total: 2,
+      },
     };
     const requests = mockWidget({ http: () => ({ statusCode: 200, data: searchData }) });
     const items = await fetchSearchItems("肖申克", 0);
@@ -217,7 +219,9 @@ describe("basic Douban source", () => {
     expect(
       requests.some(
         (url) =>
-          url.includes("https://frodo.douban.com/api/v2/search/weixin") &&
+          url.includes("https://frodo.douban.com/api/v2/search/subjects") &&
+          url.includes("type=movie") &&
+          url.includes("need_types=0") &&
           url.includes("q=") &&
           url.includes("start=0"),
       ),
@@ -226,6 +230,7 @@ describe("basic Douban source", () => {
     expect(result[0]?.id).toBe("278");
     expect(result[0]?.type).toBe("tmdb");
     expect(result[0]?.title).toBe("肖申克的救赎");
+    expect(result[0]?.actions).toBeUndefined();
   });
 
   test("empty search query throws before any request", async () => {

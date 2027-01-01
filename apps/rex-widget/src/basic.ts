@@ -2,6 +2,7 @@ import { type CatalogQuery, catalogQuerySchema } from "@douban-bridge/contracts"
 import type { DoubanSubjectCollectionItem } from "@douban-bridge/contracts/douban";
 import { z } from "zod/v4";
 import { buildDoubanItemActions } from "./actions";
+import { type CachedInterestStatus, getInterestStatusMap, getLoginSession } from "./auth";
 import { resolveYearlyRankingId } from "./dynamic-options";
 import { type DoubanInterestStatus, fetchSubjectCollectionItems } from "./frodo";
 
@@ -83,10 +84,26 @@ export async function findBasicTmdb(source: BasicTmdbSource): Promise<BasicTmdbM
   }
 }
 
+export interface ItemActionContext {
+  loggedIn: boolean;
+  interestMap: Record<string, CachedInterestStatus>;
+}
+
+export async function resolveItemActionContext(): Promise<ItemActionContext> {
+  const session = await getLoginSession();
+  if (!session) return { loggedIn: false, interestMap: {} };
+  return {
+    loggedIn: true,
+    interestMap: await getInterestStatusMap(session.userId),
+  };
+}
+
 export async function toVideoItem(
   item: DoubanSubjectCollectionItem,
   currentStatus?: DoubanInterestStatus,
+  actionContext?: ItemActionContext,
 ): Promise<VideoItem> {
+  const ctx = actionContext ?? (await resolveItemActionContext());
   const match = await findBasicTmdb({
     type: item.type,
     title: item.title,
@@ -94,6 +111,11 @@ export async function toVideoItem(
     year: item.year,
   }).catch(() => null);
   const images = projectImages(item, match);
+  const resolvedStatus = currentStatus ?? item.interestStatus ?? ctx.interestMap[String(item.id)];
+  const actions = buildDoubanItemActions(item.id, item.type, {
+    loggedIn: ctx.loggedIn,
+    currentStatus: resolvedStatus,
+  });
   return {
     id: String(match?.id ?? item.id),
     type: match ? "tmdb" : "douban",
@@ -103,7 +125,7 @@ export async function toVideoItem(
     rating: item.rating?.value === undefined ? undefined : String(item.rating.value),
     posterPath: images.poster,
     backdropPath: images.background,
-    actions: buildDoubanItemActions(item.id, item.type, currentStatus),
+    ...(actions ? { actions } : {}),
   };
 }
 
@@ -112,5 +134,6 @@ export async function getBasicCatalog(query: CatalogQuery): Promise<VideoItem[]>
   const collectionId = await resolveYearlyRankingId(parsed.collectionId);
   const { subject_collection_items: items } = await fetchSubjectCollectionItems(collectionId, parsed.skip);
   if (items.length === 0) return [];
-  return Promise.all(items.map((item) => toVideoItem(item)));
+  const ctx = await resolveItemActionContext();
+  return Promise.all(items.map((item) => toVideoItem(item, undefined, ctx)));
 }
