@@ -101,9 +101,20 @@ async function rawFrodoCall(options: {
   return { statusCode: response.statusCode, data: response.data };
 }
 
+function isSameSession(a: DoubanLoginSession | null, b: DoubanLoginSession): boolean {
+  return a !== null && a.accessToken === b.accessToken && a.refreshToken === b.refreshToken && a.userId === b.userId;
+}
+
+async function clearSessionIfCurrent(expected: DoubanLoginSession): Promise<void> {
+  const current = await getLoginSession();
+  if (isSameSession(current, expected)) {
+    await clearLoginSession(true);
+  }
+}
+
 export async function refreshDoubanSession(session: DoubanLoginSession, now = Date.now()): Promise<DoubanLoginSession> {
   if (!session.refreshToken) {
-    await clearLoginSession(true);
+    await clearSessionIfCurrent(session);
     throw new FrodoApiError(safeI18n("豆瓣登录已失效，请重新登录"), 119);
   }
 
@@ -126,7 +137,7 @@ export async function refreshDoubanSession(session: DoubanLoginSession, now = Da
     });
   } catch (error) {
     if (isHttpAuthError(error)) {
-      await clearLoginSession(true);
+      await clearSessionIfCurrent(session);
       throw new FrodoApiError(safeI18n("豆瓣登录已失效，请重新登录"), 119);
     }
     throw new FrodoApiError(safeI18n("豆瓣登录续期失败，请稍后重试"));
@@ -136,7 +147,7 @@ export async function refreshDoubanSession(session: DoubanLoginSession, now = Da
   if (apiErr) {
     const action = classifyFrodoError(apiErr.code);
     if (action === "relogin" || action === "refresh") {
-      await clearLoginSession(true);
+      await clearSessionIfCurrent(session);
       throw new FrodoApiError(safeI18n("豆瓣登录已失效，请重新登录"), apiErr.code);
     }
     throw new FrodoApiError(apiErr.localized_message || apiErr.msg || safeI18n("豆瓣登录续期失败"), apiErr.code);
@@ -159,7 +170,7 @@ export async function refreshDoubanSession(session: DoubanLoginSession, now = Da
 
   // 防止刷新期间用户切换或退出账号后把旧会话写回
   const current = await getLoginSession();
-  if (current && current.accessToken === session.accessToken && current.refreshToken === session.refreshToken) {
+  if (isSameSession(current, session)) {
     await saveLoginSession(next);
   }
   return next;
@@ -249,7 +260,7 @@ async function frodo<T extends z.ZodType>(options: {
       }
       apiErr = extractFrodoError(response.data);
     } else if (action === "relogin" || action === "refresh") {
-      await clearLoginSession(true);
+      await clearSessionIfCurrent(session);
       throw new FrodoApiError(safeI18n("豆瓣登录已失效，请重新登录"), apiErr.code);
     }
   }
@@ -257,7 +268,7 @@ async function frodo<T extends z.ZodType>(options: {
   if (apiErr) {
     const action = classifyFrodoError(apiErr.code);
     if (session && (action === "relogin" || action === "refresh")) {
-      await clearLoginSession(true);
+      await clearSessionIfCurrent(session);
       throw new FrodoApiError(safeI18n("豆瓣登录已失效，请重新登录"), apiErr.code);
     }
     if (auth === "none") {

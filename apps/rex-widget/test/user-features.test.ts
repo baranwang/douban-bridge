@@ -12,7 +12,7 @@ import {
   TOKEN_REFRESH_INTERVAL_MS,
 } from "../src/auth";
 import { clearDynamicOptionsCache } from "../src/dynamic-options";
-import { fetchSubjectCollectionItems } from "../src/frodo";
+import { fetchSubjectCollectionItems, refreshDoubanSession } from "../src/frodo";
 import "../src/index";
 
 const SESSION: DoubanLoginSession = {
@@ -339,6 +339,33 @@ describe("Frodo signed client, login, collections, and doulists", () => {
     );
     expect(await getLoginSession()).toBeNull();
     expect(await isLoginExpired()).toBe(true);
+  });
+
+  test("stale refresh failure does not delete a newly stored session", async () => {
+    const newerSession: DoubanLoginSession = {
+      ...SESSION,
+      accessToken: "tok_new_account",
+      refreshToken: "ref_new_account",
+      userId: "999888777",
+      userName: "NewUser",
+    };
+    await saveLoginSession(SESSION);
+    rs.spyOn(Widget.http, "post").mockImplementation(async () => {
+      // Simulate user signing into a new account while the old refresh is in flight
+      await saveLoginSession(newerSession);
+      return {
+        statusCode: 200,
+        headers: {},
+        data: { code: 119, msg: "invalid_refresh_token" },
+      } as never;
+    });
+
+    await expect(refreshDoubanSession(SESSION)).rejects.toThrow("失效");
+    expect(await getLoginSession()).toMatchObject({
+      accessToken: "tok_new_account",
+      userId: "999888777",
+    });
+    expect(await isLoginExpired()).toBe(false);
   });
 
   test("buildDoubanItemActions builds movie and tv action lists", () => {
